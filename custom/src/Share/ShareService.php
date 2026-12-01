@@ -235,12 +235,13 @@ final class ShareService
     <title>{$heading}</title>
     <style>
         :root {
-            --bg: #0f172a;
-            --card: #1e293b;
-            --text: #f8fafc;
-            --muted: #94a3b8;
-            --accent: {$accent};
-            --accent-hover: #2563eb;
+            --bg: #f7f4f1;
+            --card: #ffffff;
+            --text: #291e2c;
+            --muted: #655963;
+            --event-accent: {$accent};
+            --accent: #743c70;
+            --accent-hover: #61325e;
         }
         * { box-sizing: border-box; margin: 0; padding: 0; }
         body {
@@ -251,7 +252,8 @@ final class ShareService
             font-kerning: normal;
             text-rendering: optimizeLegibility;
             -webkit-font-smoothing: antialiased;
-            min-height: 100vh;
+            min-height: 100dvh;
+            box-sizing: border-box;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -260,18 +262,19 @@ final class ShareService
         }
         .viewer-card {
             background: var(--card);
-            border: 1px solid #334155;
+            border: 1px solid #ded4dc;
             border-radius: 16px;
             max-width: 460px;
             width: 100%;
             padding: 24px;
             text-align: center;
-            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.4);
+            box-shadow: 0 8px 24px #291e2c12;
+            border-top: 4px solid var(--event-accent);
         }
         h1 { font-size: 1.3rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 6px; text-wrap: balance; }
         .sub { color: var(--muted); font-size: 0.9rem; line-height: 1.55; margin-bottom: 18px; }
         .photo-frame {
-            background: #090d16;
+            background: #f3e8f1;
             padding: 12px;
             border-radius: 12px;
             margin-bottom: 18px;
@@ -295,8 +298,11 @@ final class ShareService
             border-radius: 10px;
             transition: background 0.15s ease;
         }
-        .btn-download:hover { filter: brightness(0.9); }
-        .event-logo { display: block; width: auto; max-width: 40%; max-height: 64px; margin: 0 0 12px; }
+        .btn-download:hover { background: var(--accent-hover); }
+        .btn-download:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+        @media (max-width: 380px) { .viewer-card { padding: 16px; } body { padding: 12px; } }
+        @media (prefers-reduced-motion: reduce) { .btn-download { transition: none; } }
+        .event-logo { display: block; width: auto; max-width: 40%; max-height: 64px; margin: 0 auto 12px; }
         .event-banner { display: block; width: 100%; max-height: 160px; object-fit: contain; margin-bottom: 12px; }
         .meta {
             margin-top: 14px;
@@ -314,7 +320,7 @@ final class ShareService
         <div class="photo-frame">
             <img src="{$inlineImgPath}" alt="Ảnh Photobooth hoàn thiện">
         </div>
-        <a class="btn-download" href="{$downloadPath}" download="photobooth-photo.jpg">Tải ảnh JPEG chất lượng cao ({$sizeKb} KB)</a>
+        <a class="btn-download" href="{$downloadPath}" download="photobooth-photo.jpg">Tải ảnh về máy ({$sizeKb} KB)</a>
         <div class="meta">
             Độ phân giải: {$dims} (sRGB 300 DPI)<br>
             Hạn tải: {$expiresLocal}<br>
@@ -340,12 +346,13 @@ HTML;
     <style>
         body {
             font-family: "Be Vietnam Pro", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #0f172a;
-            color: #f8fafc;
+            background: #f7f4f1;
+            color: #291e2c;
             line-height: 1.6;
             text-rendering: optimizeLegibility;
             -webkit-font-smoothing: antialiased;
-            min-height: 100vh;
+            min-height: 100dvh;
+            box-sizing: border-box;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -353,14 +360,14 @@ HTML;
             text-align: center;
         }
         .box {
-            background: #1e293b;
-            border: 1px solid #334155;
+            background: #fff;
+            border: 1px solid #ded4dc;
             border-radius: 14px;
             padding: 28px;
             max-width: 420px;
         }
-        h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 10px; color: #f87171; }
-        p { color: #cbd5e1; font-size: 0.95rem; line-height: 1.6; }
+        h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 10px; color: #b63e49; }
+        p { color: #655963; font-size: 0.95rem; line-height: 1.6; }
     </style>
 </head>
 <body>
@@ -388,10 +395,11 @@ HTML;
     <style>
         body {
             font-family: "Be Vietnam Pro", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: #0f172a;
-            color: #f8fafc;
+            background: #f7f4f1;
+            color: #291e2c;
             line-height: 1.6;
-            min-height: 100vh;
+            min-height: 100dvh;
+            box-sizing: border-box;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -399,14 +407,14 @@ HTML;
             text-align: center;
         }
         .box {
-            background: #1e293b;
-            border: 1px solid #334155;
+            background: #fff;
+            border: 1px solid #ded4dc;
             border-radius: 14px;
             padding: 28px;
             max-width: 420px;
         }
-        h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 10px; color: #fbbf24; }
-        p { color: #cbd5e1; font-size: 0.95rem; line-height: 1.6; }
+        h1 { font-size: 1.25rem; font-weight: 700; letter-spacing: -0.015em; line-height: 1.3; margin-bottom: 10px; color: #9a6415; }
+        p { color: #655963; font-size: 0.95rem; line-height: 1.6; }
     </style>
 </head>
 <body>

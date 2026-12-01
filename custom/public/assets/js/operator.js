@@ -1,6 +1,8 @@
 /** Local-only operator booth. Server revisions, pinned configuration and jobs are authoritative. */
 import { BrowserCamera, parseCubeLut, LutCanvasRenderer } from './browser-camera.js';
 import { DccCamera } from './dcc-camera.js';
+import { createApiClient, sleep, uuid } from './api-client.js';
+import { adminRoutes, kioskLocked, storeKioskLock, syncShellRoute, setFullscreen } from './kiosk-shell.js';
 const $ = (id) => document.getElementById(id);
 const browserMode = document.body.dataset.camera === 'browser';
 const dccMode = document.body.dataset.camera === 'digicamcontrol';
@@ -9,29 +11,21 @@ const lutCache = new Map();
 const frameLayerCache = new Map();
 let thumbLutCanvas = null, thumbLutRenderer = null;
 const state = {
-    user: null, csrf: null, session: null, step: 1, view: 'workspace', busy: false,
-    settings: null, eventPreviews: [], copies: 1,
+    user: null, csrf: null, session: null, step: 1, view: 'workspace', ui: 'admin', busy: false, dashboardEvent: null,
+    settings: null, eventPreviews: [], copies: 1, runBranding: null, welcomeError: '', completeTimer: null, unlockSessionId: null, retakeSlot: null,
     layouts: [], templates: [], presets: [], share: null, previewKey: null,
     selectionPreviewKey: null, previewReady: false, renderError: '', job: null, history: [], cursor: null,
     detail: null, print: null, resolve: null, templatePreview: null, sampleGeneration: 0,
     cameraAttempted: false, cameraStarting: null, lutEditor: null, lutQuery: '', captureSlot: null,
 };
+const api = createApiClient(() => state.csrf);
 const dccCamera = dccMode ? new DccCamera($('live-preview-img'), $('camera-badge'), $('dcc-status'), api) : null;
 const labels = { NEW: 'Chưa chụp', CAPTURING: 'Đang chụp', CAPTURED: 'Đã chụp', RENDERING: 'Đang ghép ảnh', REVIEW: 'Chờ duyệt', FINALIZED: 'Đã duyệt', CLOSED: 'Đã hoàn tất', CANCELLED: 'Đã hủy' };
 const stepTitles = { 1: 'Chọn bố cục ảnh', 3: 'Chọn filter yêu thích', 4: 'Chọn template yêu thích' };
 const descriptions = { 1: 'Chọn số lượng và vị trí ảnh trước khi chụp.', 3: 'Chọn màu và làm đẹp cho bộ ảnh vừa chụp.', 4: 'Chọn khung trang trí cho bộ ảnh của bạn.' };
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const code = (id) => `PB-${id.slice(0, 8).toUpperCase()}`;
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function uuid()
-{
-    if (crypto.randomUUID) return crypto.randomUUID();
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
-        const value = crypto.getRandomValues(new Uint8Array(1))[0] & 15;
-        return (char === 'x' ? value : (value & 3) | 8).toString(16);
-    });
-}
 
 function toast(message, error = false)
 {
@@ -42,52 +36,6 @@ function toast(message, error = false)
     setTimeout(() => item.remove(), 5000);
 }
 
-async function api(method, path, data = null, key = null)
-{
-    const headers = { Accept: 'application/json' };
-    const options = { method, headers, credentials: 'same-origin' };
-    if (method !== 'GET') {
-        headers['X-CSRF-Token'] = state.csrf || '';
-        headers['Idempotency-Key'] = key || uuid();
-    }
-    if (data instanceof FormData) {
-        options.body = data;
-    } else if (data instanceof File) {
-        headers['Content-Type'] = 'application/zip';
-        options.body = data;
-    } else if (data !== null) {
-        headers['Content-Type'] = 'application/json';
-        options.body = JSON.stringify(data);
-    }
-    // A network retry reuses the same request and key, including for print and restart.
-    let response;
-    const attempts = method === 'GET' ? 5 : 2;
-    for (let attempt = 0; attempt < attempts; attempt++) {
-        try {
-            response = await fetch(`/custom/api${path}`, options);
-        } catch (error) {
-            if (attempt === attempts - 1) throw error;
-            await sleep(200 * (attempt + 1));
-            continue;
-        }
-        if (method === 'GET' && [502, 503, 504].includes(response.status) && attempt < attempts - 1) {
-            await response.body?.cancel();
-            await sleep(200 * (attempt + 1));
-            continue;
-        }
-        break;
-    }
-    const result = await response.json().catch(() => {
-        throw Object.assign(new Error('Dịch vụ đang gián đoạn. Tải lại phiên để kiểm tra kết quả thao tác.'), { status: response.status });
-    });
-    if (!response.ok) {
-        const error = new Error(result.error?.message || `Lỗi HTTP ${response.status}`);
-        error.status = response.status;
-        error.code = result.error?.code;
-        throw error;
-    }
-    return result;
-}
 
 async function run(action)
 {
@@ -101,7 +49,13 @@ async function run(action)
         if (error.status === 401) {
             signOut();
         } else if (state.session) {
-            try { await loadSession(state.session.id); } catch { /* Preserve the error message. */ }
+            try {
+                await loadSession(state.session.id);
+                if (state.ui === 'booth' && ['CLOSED', 'CANCELLED'].includes(state.session.state)) {
+                    resetPhotoSession();
+                    setUi('welcome');
+                }
+            } catch { /* Preserve the error message. */ }
         }
     } finally {
         state.busy = false;
@@ -120,7 +74,192 @@ async function loadSession(id, restoreStep = false)
     return session;
 }
 
-async function enter()
+function setUi(ui)
+{
+    state.ui = ui;
+    storeKioskLock(ui);
+}
+
+function syncRoute()
+{
+    syncShellRoute(state.user, state.ui, state.view);
+}
+
+async function loadDashboardEvent()
+{
+    try {
+        state.dashboardEvent = state.user?.role === 'admin'
+            ? await api('GET', '/admin/settings?status=1')
+            : { configuration: (await api('GET', '/event/branding')).branding };
+    } catch { state.dashboardEvent = null; }
+}
+
+async function loadRunBranding()
+{
+    state.runBranding = await api('GET', '/event/branding');
+}
+
+function setBrandImage(id, url)
+{
+    const image = $(id);
+    const valid = typeof url === 'string' && /^data:image\/(png|jpeg);base64,/i.test(url);
+    image.hidden = !valid;
+    if (valid) {
+        if (image.getAttribute('src') !== url) image.src = url;
+    } else image.removeAttribute('src');
+}
+
+function resetPhotoSession()
+{
+    clearTimeout(state.completeTimer);
+    state.completeTimer = null;
+    state.session = null;
+    state.step = 1;
+    state.templates = [];
+    state.share = null;
+    state.copies = 1;
+    state.print = null;
+    state.resolve = null;
+    state.detail = null;
+    state.unlockSessionId = null;
+    state.templatePreview = null;
+    state.previewKey = null;
+    state.selectionPreviewKey = null;
+    state.previewReady = false;
+    state.renderError = '';
+    state.job = null;
+    state.captureSlot = null;
+    state.retakeSlot = null;
+    state.lutQuery = '';
+    state.welcomeError = '';
+    state.cameraAttempted = false;
+    frameLayerCache.clear();
+    const canvas = $('selection-preview');
+    canvas.dataset.generation = String(++state.sampleGeneration);
+    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    canvas.hidden = true;
+    $('selection-preview-status').hidden = false;
+    $('selection-preview-status').textContent = 'Đang ghép ảnh xem trước…';
+    for (const id of ['collage-preview-img', 'modal-qr-img', 'modal-print-thumb']) {
+        $(id).removeAttribute('src');
+        $(id).hidden = true;
+    }
+    $('review-placeholder').hidden = false;
+    $('modal-qr-url').textContent = '';
+    $('modal-qr-expires').textContent = '';
+    $('modal-qr-open-link').removeAttribute('href');
+    $('modal-qr-open-link').hidden = true;
+    for (const id of ['slots-container', 'retake-choices', 'session-prints-list', 'selection-cards', 'modal-history-body', 'toast-container']) $(id).replaceChildren();
+    $('filter-search').value = '';
+    $('print-copies').value = '1';
+    $('modal-print-copies').value = '1';
+    $('beauty-advanced').open = false;
+    $('capture-camera-tools').open = false;
+    $('kiosk-unlock-password').value = '';
+    $('kiosk-cancel-active').checked = false;
+    document.querySelectorAll('.modal-backdrop').forEach((element) => { element.hidden = true; });
+    syncLiveView();
+    browserCamera.setFilter(null, 100, 'Gốc');
+}
+
+function showWelcome()
+{
+    clearTimeout(state.completeTimer);
+    state.completeTimer = null;
+    if (!state.user || state.ui !== 'complete') return;
+    setUi('welcome');
+    render();
+}
+
+function showComplete()
+{
+    resetPhotoSession();
+    setUi('complete');
+    state.completeTimer = setTimeout(showWelcome, 3000);
+}
+
+async function showAdminView(view)
+{
+    if (state.ui !== 'admin' || !state.user) return;
+    if (['admin', 'luts', 'settings'].includes(view) && state.user.role !== 'admin') return;
+    if (view === 'settings' && state.session) return;
+    state.view = view;
+    if (view === 'history') await loadHistory();
+    else if (view === 'admin') await loadAdmin();
+    else if (view === 'luts') await loadLuts();
+    else if (view === 'settings') await loadSettings();
+    else if (view === 'health') await health();
+    else if (view === 'workspace') await loadDashboardEvent();
+}
+
+function enterBooth()
+{
+    const opening = state.ui === 'admin';
+    setUi(state.session ? 'booth' : 'welcome');
+    state.view = 'workspace';
+    render();
+    if (opening) void setFullscreen(true);
+}
+
+async function startBoothRun()
+{
+    if (state.ui !== 'admin' || !state.user) return;
+    const active = (await api('GET', '/sessions/active')).active_session;
+    await loadRunBranding();
+    resetPhotoSession();
+    state.session = active;
+    state.step = active?.ui_step || 1;
+    await loadSessionTemplates();
+    enterBooth();
+    if (state.session?.active_job) await waitJob(state.session.active_job.id);
+}
+
+async function startPhotoSession()
+{
+    if (state.ui !== 'welcome' || !state.user) return;
+    state.welcomeError = '';
+    try {
+        if (!state.runBranding) await loadRunBranding();
+        const active = (await api('GET', '/sessions/active')).active_session;
+        if (!active) {
+            const [presets, layouts] = await Promise.all([api('GET', '/presets'), api('GET', '/layouts')]);
+            state.presets = presets.presets;
+            state.layouts = layouts.items;
+        }
+        resetPhotoSession();
+        state.session = active || await api('POST', '/sessions', {});
+        state.step = state.session.ui_step || 1;
+        await loadSessionTemplates();
+        enterBooth();
+        if (state.session.active_job) await waitJob(state.session.active_job.id);
+    } catch (error) {
+        if (state.ui === 'welcome') state.welcomeError = error.message || 'Không thể bắt đầu lượt chụp. Vui lòng thử lại.';
+        throw error;
+    }
+}
+
+function openKioskUnlock()
+{
+    if (state.busy || !state.user || state.ui === 'admin') return;
+    const session = state.session;
+    state.unlockSessionId = session?.id || null;
+    const cancellable = Boolean(session && !session.active_job && !session.print_summary?.has_active && !session.print_summary?.has_unknown
+        && ['NEW', 'CAPTURED', 'REVIEW'].includes(session.state));
+    $('kiosk-unlock-description').textContent = !session
+        ? 'Xác thực người vận hành để kết thúc phiên và về bàn vận hành.'
+        : cancellable ? 'Đang có lượt chụp chưa hoàn tất. Bạn có thể quay lại hoàn thành, hoặc xác nhận hủy lượt này để kết thúc phiên.'
+            : 'Hãy hoàn tất lượt chụp và xử lý tác vụ đang chạy trước khi kết thúc phiên. Không có ảnh hoặc lệnh in nào bị tự động hủy.';
+    $('kiosk-cancel-wrap').hidden = !cancellable;
+    $('kiosk-cancel-active').checked = false;
+    $('btn-kiosk-unlock-submit').disabled = Boolean(session && !cancellable);
+    $('kiosk-unlock-username').value = state.user.username;
+    $('kiosk-unlock-password').value = '';
+    $('kiosk-unlock-error').hidden = true;
+    $('modal-kiosk-unlock').hidden = false;
+    $('kiosk-unlock-password').focus();
+}
+
+async function enter(fromLogin = false)
 {
     const [presets, layouts, active] = await Promise.all([
         api('GET', '/presets'), api('GET', '/layouts'), api('GET', '/sessions/active'),
@@ -131,7 +270,22 @@ async function enter()
     await loadSessionTemplates();
     state.step = state.session?.ui_step || 1;
     state.view = 'workspace';
+    const initialPath = location.pathname;
+    if (kioskLocked() || state.ui !== 'admin' || (!fromLogin && initialPath === '/booth')) {
+        setUi(state.session ? 'booth' : 'welcome');
+        // Authentication renewal must resume the run, not expose Admin.
+        try { await loadRunBranding(); } catch (error) {
+            if (error.status === 401) throw error;
+            state.welcomeError = 'Không tải được nhận diện sự kiện. Vui lòng thử lại khi bắt đầu lượt chụp.';
+        }
+    } else {
+        setUi('admin');
+        const requested = Object.keys(adminRoutes).find((view) => adminRoutes[view] === initialPath);
+        if (!fromLogin && requested) await showAdminView(requested);
+        else await loadDashboardEvent();
+    }
     render();
+    if (state.ui !== 'admin') void setFullscreen(true, false);
     await health();
     if (state.session?.active_job) {
         const jobId = state.session.active_job.id;
@@ -149,19 +303,20 @@ async function loadSessionTemplates()
 
 function signOut()
 {
+    const resumeRun = kioskLocked() || state.ui !== 'admin';
     closeLutEditor();
     state.user = null;
     state.csrf = null;
-    state.session = null;
-    state.share = null;
-    state.previewKey = null;
-    state.selectionPreviewKey = null;
-    $('selection-preview').dataset.generation = '';
-    state.print = null;
+    resetPhotoSession();
     state.settings = null;
-    frameLayerCache.clear();
-    document.querySelectorAll('.modal-backdrop').forEach((element) => { element.hidden = true; });
+    state.dashboardEvent = null;
+    state.runBranding = null;
+    state.ui = resumeRun ? 'welcome' : 'admin';
+    state.view = 'workspace';
+    if (resumeRun) storeKioskLock('welcome');
     render();
+    if (resumeRun) void setFullscreen(true, false);
+    else void setFullscreen(false);
 }
 
 function layoutFor(session = state.session)
@@ -189,17 +344,18 @@ function printAction(session, finalId)
 
 function liveViewVisible()
 {
-    return Boolean(state.user && state.session) && state.view === 'workspace' && state.step === 2;
+    return Boolean(state.user && state.session) && state.ui === 'booth' && state.step === 2;
 }
 
 function syncLiveView()
 {
     const visible = liveViewVisible();
     $('liveview-panel').hidden = !visible;
-    const previewVisible = Boolean(state.user && state.session) && state.view === 'workspace' && [3, 4].includes(state.step);
+    const previewVisible = Boolean(state.user && state.session) && state.ui === 'booth' && [3, 4].includes(state.step);
     $('selection-preview-panel').hidden = !previewVisible;
     $('workspace-stage').classList.toggle('single-column-stage', !visible && !previewVisible);
     if (!visible) {
+        $('capture-camera-tools').open = false;
         state.cameraAttempted = false;
         if (browserMode && browserCamera.stream) browserCamera.stop();
         dccCamera?.stop();
@@ -228,53 +384,105 @@ function render()
 {
     const loggedIn = Boolean(state.user);
     const session = state.session;
+    const admin = loggedIn && state.ui === 'admin';
+    const booth = loggedIn && state.ui === 'booth' && Boolean(session);
+    const complete = loggedIn && state.ui === 'complete';
+    const welcome = loggedIn && state.ui === 'welcome';
     if (session?.configuration_locked && state.step === 1) state.step = 2;
     if (session && !allCaptured() && state.step > 2) state.step = session.configuration_locked ? 2 : 1;
+    if (session?.state === 'FINALIZED') state.step = 5;
+    document.body.dataset.ui = !loggedIn ? 'login' : admin ? 'admin' : 'booth';
+    document.body.dataset.boothScreen = booth && state.step === 2 ? 'capture' : welcome ? 'welcome' : complete ? 'complete' : '';
+    const branding = state.runBranding?.branding;
+    const eventName = session?.event?.name || branding?.name || '';
+    const color = session?.event?.color || branding?.color;
+    const validColor = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
+    // A light event color is suitable for decoration but not for white-text buttons.
+    document.body.style.setProperty('--event-accent', validColor ? color : '#743C70');
+    $('booth-event-brand').textContent = eventName;
+    $('booth-event-brand').hidden = !(booth || welcome || complete) || !eventName;
+    $('welcome-event-name').textContent = branding?.name || '';
+    $('welcome-event-name').hidden = !branding?.name;
+    $('welcome-event-footer').textContent = branding?.footer || '';
+    $('welcome-event-footer').hidden = !branding?.footer;
+    setBrandImage('welcome-logo', welcome ? state.runBranding?.logo_url : null);
+    setBrandImage('welcome-banner', welcome ? state.runBranding?.banner_url : null);
+    $('welcome-error').textContent = state.welcomeError;
+    $('welcome-error').hidden = !state.welcomeError;
+    $('btn-start-photo-session').disabled = state.busy;
+    $('btn-start-photo-session').textContent = session ? 'TIẾP TỤC LƯỢT CHỤP →' : 'BẮT ĐẦU CHỤP →';
+    $('login-purpose').textContent = kioskLocked() ? 'Phiên vận hành đang mở. Người vận hành cần đăng nhập lại để tiếp tục.' : 'Đăng nhập để vận hành photobooth.';
+    $('btn-login-submit').disabled = state.busy;
+    $('admin-header-label').hidden = !admin;
+    $('btn-kiosk-operator').hidden = !(booth || welcome);
+    $('btn-kiosk-operator').disabled = state.busy;
+    $('btn-kiosk-fullscreen').hidden = !(booth || complete || welcome) || Boolean(window.boothKiosk) || Boolean(document.fullscreenElement);
+    syncRoute();
     syncLiveView();
     $('login-view').hidden = loggedIn;
-    $('auth-user-bar').hidden = !loggedIn;
-    for (const view of ['workspace', 'history', 'admin', 'luts', 'settings']) $(view + '-view').hidden = !loggedIn || state.view !== view;
-    $('wizard-nav').hidden = !loggedIn || state.view !== 'workspace' || !state.session;
+    $('auth-user-bar').hidden = !admin;
+    $('complete-view').hidden = !complete;
+    $('welcome-view').hidden = !welcome;
+    $('workspace-view').hidden = !(booth || (admin && state.view === 'workspace'));
+    for (const view of ['history', 'admin', 'luts', 'settings']) $(view + '-view').hidden = !admin || state.view !== view;
+    $('health-panel').hidden = !admin || state.view !== 'health';
+    $('admin-dashboard').hidden = !admin || state.view !== 'workspace';
+    $('workspace-stage').hidden = !booth;
+    $('wizard-nav').hidden = !booth;
+    for (const id of ['selection-panel', 'capture-panel', 'review-panel', 'wizard-footer']) $(id).hidden = true;
+    $('configuration-summary').hidden = !admin || !session?.configuration_locked;
+    $('configuration-summary').textContent = session?.configuration_locked ? `Bố cục: ${layoutFor()?.name || session.layout_id} · Filter: ${session.lut?.name || session.selected_lut} (${session.lut_intensity}%) · Khung: ${session.template?.name || session.template_id}` : '';
     if (!loggedIn) return;
     $('current-user-display').textContent = state.user.username;
     $('current-role-badge').textContent = state.user.role === 'admin' ? 'Quản trị viên' : 'Người vận hành';
     $('btn-nav-admin').hidden = state.user.role !== 'admin';
     $('btn-nav-luts').hidden = state.user.role !== 'admin';
     $('btn-nav-settings').hidden = state.user.role !== 'admin';
-    $('btn-nav-settings').disabled = Boolean(session);
-    $('session-event-name').textContent = session?.event?.name || '';
-    $('session-event-name').hidden = !session?.event?.name;
+    $('btn-nav-settings').disabled = state.busy || Boolean(session);
     $('event-settings-fields').disabled = state.busy || Boolean(session) || state.settings?.locked !== false;
     $('settings-lock').hidden = !session && !state.settings?.locked;
     $('btn-import-luts').disabled = state.busy;
     updateLutButtons();
+    const navViews = { workspace: 'workspace', history: 'history', admin: 'admin', luts: 'luts', settings: 'settings', health: 'health' };
+    for (const [name, view] of Object.entries(navViews)) {
+        const button = $('btn-nav-' + name);
+        if (admin && state.view === view) button.setAttribute('aria-current', 'page');
+        else button.removeAttribute('aria-current');
+        if (name !== 'settings') button.disabled = state.busy;
+    }
     $('empty-session').hidden = Boolean(session);
+    $('dashboard-active').hidden = !session;
+    $('btn-new-session').disabled = state.busy || Boolean(session);
+    $('btn-resume-session').disabled = state.busy || !session;
     $('btn-restart-session').hidden = !session;
     $('btn-restart-session').disabled = state.busy || Boolean(session?.active_job);
     $('session-code-display').textContent = session ? code(session.id) : 'Chưa có phiên đang mở';
     $('session-state-badge').textContent = session ? `${labels[session.state]} · rev ${session.revision}` : '';
-    $('configuration-summary').hidden = !session?.configuration_locked;
-    if (session?.configuration_locked) {
-        const beautyDesc = session.beauty ? (session.beauty.enabled ? `Làm đẹp: ${session.beauty.preset}` : 'Làm đẹp: Tắt') : '';
-        $('configuration-summary').textContent = `🔒 Bố cục: ${layoutFor()?.name} · ${session.capture_count} ảnh. Filter: ${session.lut.name} (${session.lut_intensity}%) · ${templateFor()?.name} · ${beautyDesc}. Chọn filter và template sau khi chụp đủ ảnh.`;
-    }
-    for (const id of ['selection-panel', 'capture-panel', 'review-panel', 'wizard-footer']) $(id).hidden = true;
-    if (!session) {
+    $('session-event-name').textContent = session?.event?.name || '';
+    $('session-event-name').hidden = !session?.event?.name;
+    $('dashboard-event-name').textContent = session?.event?.name || state.dashboardEvent?.configuration?.name || 'Sự kiện hiện tại';
+    $('dashboard-quota').textContent = quotaLabel(session?.print_quota || state.dashboardEvent?.quota);
+    $('btn-complete-return').disabled = state.busy;
+    if (!booth) {
         syncCaptureLut(null);
-        $('btn-new-session').disabled = state.busy;
         return;
     }
-    const final = ['FINALIZED', 'CLOSED'].includes(session.state);
+    const final = session.state === 'FINALIZED';
+    const displayStep = final ? 6 : state.step;
     document.querySelectorAll('[data-step]').forEach((button) => {
         const step = Number(button.dataset.step);
-        button.disabled = state.busy || (final ? step !== 5 : (step === 1 && session.configuration_locked) || (step >= 3 && !allCaptured()));
-        if (step === state.step) button.setAttribute('aria-current', 'step');
+        button.disabled = state.busy || (final ? step !== 6 : step === 6 || (step === 1 && session.configuration_locked) || (step >= 3 && !allCaptured()));
+        if (step === displayStep) button.setAttribute('aria-current', 'step');
         else button.removeAttribute('aria-current');
+        button.classList.toggle('step-complete', step < displayStep);
     });
     $('wizard-footer').hidden = state.step === 5;
-    $('wizard-progress').textContent = state.step + ' / 5';
+    const capturePending = state.step === 2 && (!allCaptured() || state.retakeSlot !== null);
+    $('btn-auto-capture-all').hidden = !capturePending;
+    $('btn-next').hidden = capturePending;
+    $('wizard-progress').textContent = displayStep + ' / 6';
     $('btn-back').disabled = state.busy || state.step === 1 || (state.step === 2 && session.configuration_locked);
-    $('btn-next').disabled = state.busy || (state.step === 2 && !allCaptured());
+    $('btn-next').disabled = state.busy || capturePending;
     $('btn-next').textContent = ({ 1: 'Sang chụp ảnh →', 2: 'Chọn filter →', 3: 'Chọn template →', 4: 'Xem ảnh ghép →' })[state.step] || 'Tiếp tục →';
     if ([1, 3, 4].includes(state.step)) renderSelection();
     else if (state.step === 2) renderCapture();
@@ -446,12 +654,12 @@ function renderCapture()
 {
     $('capture-panel').hidden = false;
     const session = state.session;
-    $('capture-title').textContent = `Chụp ${session.capture_count} ảnh liên tiếp`;
-    $('capture-progress').textContent = `${session.accepted_slots} / ${session.capture_count} ảnh${session.configuration_locked ? ' · Bố cục đã khóa' : ''}`;
-    $('slots-container').innerHTML = session.slots.map((slot) => `<div class="slot-card"><div class="slot-thumb-box">${slot.photo ? `<img src="${esc(slot.photo.url)}" data-raw-src="${esc(slot.photo.url)}" alt="Ảnh ${slot.slot}">` : '<span aria-hidden="true">◎</span>'}</div><div><strong>Ảnh ${slot.slot}</strong><small>${slot.photo ? `Đã chụp · v${slot.photo.version}` : 'Chưa chụp'}</small><button type="button" class="btn-slot-action" data-slot="${slot.slot}" ${state.busy ? 'disabled' : ''}>${slot.photo ? 'Chụp lại ảnh này' : 'Chụp khung này'}</button></div></div>`).join('');
-    $('slots-container').querySelectorAll('[data-slot]').forEach((button) => button.addEventListener('click', () => run(() => capture(Number(button.dataset.slot)))));
-    $('btn-auto-capture-all').disabled = state.busy || allCaptured();
-    $('btn-auto-capture-all').textContent = session.accepted_slots ? 'Chụp các ảnh còn lại' : 'Bắt đầu chụp';
+    const retake = state.retakeSlot;
+    $('capture-title').textContent = 'Ảnh';
+    $('capture-progress').textContent = retake ? 'Ảnh ' + retake : `${session.accepted_slots} / ${session.capture_count}`;
+    $('slots-container').innerHTML = session.slots.map((slot) => `<div class="slot-card${retake === slot.slot ? ' retake-selected' : ''}" data-photo-version="${slot.photo?.version || 0}" aria-label="Ảnh ${slot.slot}: ${slot.photo ? 'đã chụp' : 'chờ chụp'}"><div class="slot-thumb-box">${slot.photo ? `<img src="${esc(slot.photo.url)}" data-raw-src="${esc(slot.photo.url)}" alt="Ảnh ${slot.slot}">` : '<span aria-hidden="true">◎</span>'}</div><div class="slot-label"><strong>${slot.slot}</strong><small>${slot.photo ? '✓ Đã chụp' : 'Chờ chụp'}</small></div></div>`).join('');
+    $('btn-auto-capture-all').disabled = state.busy || (!retake && allCaptured()) || Boolean(session.active_job);
+    $('btn-auto-capture-all').textContent = retake ? 'Chụp ảnh ' + retake : session.accepted_slots ? 'Chụp ảnh còn lại' : 'Chụp ảnh';
     $('countdown-overlay').hidden = !state.job;
     if (state.job) {
         $('countdown-number').textContent = state.job.phase?.startsWith('countdown-') ? state.job.phase.split('-')[1] : '…';
@@ -516,7 +724,7 @@ async function syncCaptureLut(session = state.session)
 function updateCropGuide()
 {
     fitBrowserPreview();
-    const empty = state.captureSlot || state.session?.slots.find((slot) => !slot.photo)?.slot || 1;
+    const empty = state.captureSlot || state.retakeSlot || state.session?.slots.find((slot) => !slot.photo)?.slot || 1;
     const slot = layoutFor()?.slots.find((item) => item.slot === empty);
     if (slot) {
         const ratio = slot.width / slot.height;
@@ -538,6 +746,10 @@ function fitBrowserPreview()
 {
     if (!liveViewVisible() || $('workspace-view').hidden) return;
     const box = $('crop-guide').parentElement;
+    if (document.body.dataset.boothScreen === 'capture') {
+        box.style.removeProperty('--camera-preview-height');
+        return;
+    }
     if (window.innerWidth <= 800) {
         box.style.removeProperty('--camera-preview-height');
         return;
@@ -664,6 +876,11 @@ function renderReview()
             });
         }
     }
+    $('review-heading').textContent = isFinal ? 'Ảnh của bạn đã sẵn sàng!' : 'Xem lại ảnh của bạn';
+    $('review-style-actions').hidden = Boolean(isFinal);
+    $('btn-review-filter').disabled = state.busy;
+    $('btn-review-template').disabled = state.busy;
+    $('session-print-history').hidden = !isFinal;
     $('post-finalize-actions').hidden = !isFinal;
     $('btn-close-session').hidden = !isFinal;
     $('btn-review-retake').disabled = state.busy || session.print_summary.has_active || session.print_summary.has_unknown;
@@ -673,7 +890,7 @@ function renderReview()
     $('btn-retry-lkmagic').disabled = state.busy;
     updatePrintControls(session);
     $('btn-finalize-session').hidden = Boolean(isFinal);
-    $('btn-close-session').disabled = state.busy;
+    $('btn-close-session').disabled = state.busy || Boolean(session.active_job);
     renderShare();
     renderPrints(session);
     updateApproval();
@@ -705,10 +922,13 @@ async function issueShare(session = state.session)
 
 function renderShare()
 {
-    const share = state.share;
+    const share = state.share && new Date(state.share.expires_at).getTime() > Date.now() ? state.share : null;
     $('modal-qr-img').hidden = !share;
     $('qr-placeholder').hidden = Boolean(share);
+    $('btn-open-qr-modal').textContent = share ? 'Xem mã QR' : 'Tạo mã QR';
+    $('btn-open-qr-modal').disabled = state.busy;
     $('btn-revoke-qr').hidden = !share;
+    $('btn-revoke-qr').disabled = state.busy;
     $('modal-qr-url').textContent = share?.url || '';
     $('modal-qr-expires').textContent = share ? `Hết hạn: ${new Date(share.expires_at).toLocaleString('vi-VN')}` : '';
     $('modal-qr-open-link').hidden = !share;
@@ -760,8 +980,7 @@ function updatePrintControls(session)
 
 function renderPrints(session)
 {
-    $('session-prints-list').innerHTML = session.print_summary.requests.length ? session.print_summary.requests.map((item) => `<div class="print-item"><span>${item.action === 'print' ? 'In' : 'In lại'} · ${item.copies} bản · <strong>${esc(item.status)}</strong>${item.status === 'COMPLETED' && item.completed_copies < item.copies ? ' · Hoàn tất ' + item.completed_copies + ' bản' : ''}</span>${item.status === 'UNKNOWN' && state.user.role === 'admin' ? `<button type="button" class="btn-resolve-print" data-print="${item.id}">Đối chiếu UNKNOWN</button>` : ''}</div>`).join('') : '<p class="muted">Chưa có lệnh in.</p>';
-    $('session-prints-list').querySelectorAll('[data-print]').forEach((button) => button.addEventListener('click', () => openResolve(session, button.dataset.print)));
+    $('session-prints-list').innerHTML = session.print_summary.requests.length ? session.print_summary.requests.map((item) => `<div class="print-item"><span>${item.action === 'print' ? 'In' : 'In lại'} · ${item.copies} bản · <strong>${esc(item.status)}</strong>${item.status === 'COMPLETED' && item.completed_copies < item.copies ? ' · Hoàn tất ' + item.completed_copies + ' bản' : ''}${item.status === 'UNKNOWN' ? ' · Cần người vận hành kiểm tra máy in trước khi in lại' : ''}</span></div>`).join('') : '<p class="muted">Chưa có lệnh in.</p>';
 }
 
 function updatePrintModal()
@@ -782,6 +1001,7 @@ function openPrint(session = state.session, asset = session?.current_final, from
     const copies = fromHistory ? 1 : state.copies;
     state.print = { session, asset, key: uuid(), action: fromHistory ? 'reprint' : printAction(session, asset.id), copies };
     $('modal-print-thumb').src = asset.url;
+    $('modal-print-thumb').hidden = false;
     $('modal-print-session-code').textContent = code(session.id);
     $('modal-print-copies').value = copies;
     $('modal-print-copies-wrap').hidden = !fromHistory;
@@ -1023,14 +1243,19 @@ let diagnosticRequest = false;
 async function health()
 {
     if (!state.user) return;
+    const csrf = state.csrf;
     try {
         const result = await api('GET', '/health');
+        if (csrf !== state.csrf) return;
         $('health-summary').textContent = `Worker: ${result.worker.status} · Camera: ${result.camera.camera_state} · Máy in: ${result.printer.queue_state} · Trống: ${result.disk.free_gib} GiB`;
+        $('dashboard-health-summary').textContent = $('health-summary').textContent;
+        $('dashboard-warnings').replaceChildren(...result.warnings.map((warning) => { const p = document.createElement('p'); p.textContent = warning; return p; }));
         beautyHealth(result);
         $('health-warnings').replaceChildren(...result.warnings.map((warning) => { const p = document.createElement('p'); p.textContent = warning; return p; }));
     } catch (error) {
         $('health-summary').textContent = error.message;
-        if (error.status === 401) signOut();
+        $('dashboard-health-summary').textContent = error.message;
+        if (error.status === 401 && !state.busy && csrf === state.csrf) signOut();
     }
 }
 
@@ -1041,36 +1266,32 @@ $('login-form').addEventListener('submit', (event) => {
         state.user = result.user;
         state.csrf = result.csrf_token;
         $('login-password').value = '';
-        await enter();
+        await enter(true);
     });
 });
 $('btn-logout').addEventListener('click', () => run(async () => { await api('POST', '/auth/logout', {}); signOut(); }));
-$('btn-new-session').addEventListener('click', () => run(async () => {
-    state.session = await api('POST', '/sessions', {});
-    await loadSessionTemplates();
-    state.step = 1;
-    state.lutQuery = '';
-    state.share = null;
-    state.renderError = '';
-}));
+$('btn-new-session').addEventListener('click', () => run(startBoothRun));
+$('btn-resume-session').addEventListener('click', () => run(startBoothRun));
+$('btn-start-photo-session').addEventListener('click', () => run(startPhotoSession));
 $('btn-restart-session').addEventListener('click', () => {
+    if (state.ui !== 'admin' || !state.session || state.busy) return;
     if (!confirm('Bắt đầu phiên mới? Bộ ảnh hiện tại sẽ được giữ trong lịch sử; các lựa chọn mới chỉ áp dụng cho phiên mới.')) return;
     run(async () => {
-        state.session = await api('POST', `/sessions/${state.session.id}/restart`, { revision: state.session.revision, confirm: true });
+        await loadRunBranding();
+        const next = await api('POST', `/sessions/${state.session.id}/restart`, { revision: state.session.revision, confirm: true });
+        resetPhotoSession();
+        state.session = next;
         await loadSessionTemplates();
-        state.step = 1;
-        state.lutQuery = '';
-        state.share = null;
-        state.previewKey = null;
-        state.renderError = '';
+        enterBooth();
     });
 });
 async function goStep(next)
 {
-    if (!state.session || next === state.step) return;
+    if (state.ui !== 'booth' || !state.session || next === state.step || next < 1 || next > 5 || state.session.state === 'FINALIZED') return;
     if (next === 1 && state.session.configuration_locked) return;
     if (next >= 3 && !allCaptured()) return;
-    if (next < 5) await configure({ ui_step: next });
+    if (next < 5 || state.session.current_render) await configure({ ui_step: next });
+    if (next !== 2) state.retakeSlot = null;
     state.step = next;
     render();
     if (next === 5 && !state.session.current_render) await renderCollage();
@@ -1079,10 +1300,18 @@ $('btn-next').addEventListener('click', () => run(() => goStep(state.step + 1)))
 $('btn-back').addEventListener('click', () => run(() => goStep(state.step - 1)));
 document.querySelectorAll('[data-step]').forEach((button) => button.addEventListener('click', () => run(() => goStep(Number(button.dataset.step)))));
 $('btn-auto-capture-all').addEventListener('click', () => run(async () => {
+    if (state.ui !== 'booth' || state.step !== 2 || !state.session || state.session.active_job) return;
+    if (state.retakeSlot !== null) {
+        await capture(state.retakeSlot);
+        state.retakeSlot = null;
+        return;
+    }
     for (const slot of state.session.slots.map((item) => item.slot)) {
         if (!state.session.slots.find((item) => item.slot === slot).photo) await capture(slot);
     }
 }));
+$('btn-review-filter').addEventListener('click', () => run(() => goStep(3)));
+$('btn-review-template').addEventListener('click', () => run(() => goStep(4)));
 $('btn-retry-lkmagic').addEventListener('click', () => run(() => renderCollage(true)));
 $('btn-retry-render').addEventListener('click', () => run(renderCollage));
 $('btn-finalize-session').addEventListener('click', () => {
@@ -1093,19 +1322,32 @@ $('btn-finalize-session').addEventListener('click', () => {
         await issueShare();
     });
 });
-$('btn-review-retake').addEventListener('click', () => run(async () => {
-    if (state.session.state === 'FINALIZED') {
-        if (!confirm('Chụp lại sẽ tạo ảnh cuối mới sau khi duyệt. Ảnh và QR cũ vẫn được giữ.')) return;
-        await api('POST', `/sessions/${state.session.id}/reopen`, { revision: state.session.revision });
-        await loadSession(state.session.id);
-    }
-    state.step = 2;
-    state.share = null;
-}));
+$('btn-review-retake').addEventListener('click', () => {
+    if (state.busy || !state.session || state.step !== 5 || state.session.print_summary.has_active || state.session.print_summary.has_unknown) return;
+    const sessionId = state.session.id;
+    $('retake-choices').innerHTML = state.session.slots.filter((slot) => slot.photo).map((slot) =>
+        `<button type="button" data-retake-slot="${slot.slot}"><img src="${esc(slot.photo.url)}" alt=""><span>Ảnh ${slot.slot}</span></button>`).join('');
+    $('retake-choices').querySelectorAll('[data-retake-slot]').forEach((button) => button.addEventListener('click', () => run(async () => {
+        if (state.session?.id !== sessionId || state.step !== 5) return;
+        if (state.session.state === 'FINALIZED') {
+            if (!confirm('Chụp lại sẽ tạo ảnh cuối mới sau khi duyệt. Ảnh và QR cũ vẫn được giữ.')) return;
+            await api('POST', `/sessions/${state.session.id}/reopen`, { revision: state.session.revision });
+            await loadSession(sessionId);
+        } else {
+            await configure({ ui_step: 2 });
+        }
+        state.retakeSlot = Number(button.dataset.retakeSlot);
+        state.step = 2;
+        state.share = null;
+        $('modal-retake-select').hidden = true;
+        $('retake-choices').replaceChildren();
+    })));
+    $('modal-retake-select').hidden = false;
+});
 $('btn-close-session').addEventListener('click', () => run(async () => {
+    if (state.ui !== 'booth' || state.session?.state !== 'FINALIZED') return;
     await api('POST', `/sessions/${state.session.id}/close`, { revision: state.session.revision });
-    state.session = null;
-    state.share = null;
+    showComplete();
 }));
 $('print-copies').addEventListener('input', () => {
     state.copies = $('print-copies').valueAsNumber;
@@ -1125,7 +1367,14 @@ $('modal-print-copies').addEventListener('input', () => {
 $('resolve-outcome').addEventListener('change', updateResolveCopies);
 $('btn-open-print-modal').addEventListener('click', () => openPrint());
 $('btn-confirm-print-submit').addEventListener('click', () => run(submitPrint));
-$('btn-open-qr-modal').addEventListener('click', () => run(() => issueShare()));
+$('btn-open-qr-modal').addEventListener('click', () => run(async () => {
+    if (state.share && new Date(state.share.expires_at).getTime() > Date.now()) {
+        renderShare();
+        $('modal-qr-img').scrollIntoView({ block: 'nearest' });
+        return;
+    }
+    await issueShare();
+}));
 $('btn-revoke-qr').addEventListener('click', () => run(async () => {
     await api('POST', `/shares/${state.share.share_id}/revoke`, { revision: state.session.revision });
     state.share = null;
@@ -1145,10 +1394,58 @@ $('btn-resolve-unknown-submit').addEventListener('click', () => run(async () => 
     if (state.session?.id === context.session.id) await loadSession(context.session.id);
     if (state.view === 'history') { await loadHistory(); await openDetail(context.session.id); }
 }));
-$('btn-nav-workspace').addEventListener('click', () => { state.view = 'workspace'; render(); });
-$('btn-nav-history').addEventListener('click', () => run(async () => { state.view = 'history'; await loadHistory(); }));
-$('btn-nav-admin').addEventListener('click', () => run(async () => { state.view = 'admin'; await loadAdmin(); }));
-$('btn-nav-luts').addEventListener('click', () => run(async () => { state.view = 'luts'; await loadLuts(); }));
+$('btn-nav-workspace').addEventListener('click', () => run(() => showAdminView('workspace')));
+$('btn-nav-history').addEventListener('click', () => run(() => showAdminView('history')));
+$('btn-nav-admin').addEventListener('click', () => run(() => showAdminView('admin')));
+$('btn-nav-luts').addEventListener('click', () => run(() => showAdminView('luts')));
+$('btn-kiosk-operator').addEventListener('click', openKioskUnlock);
+$('btn-complete-return').addEventListener('click', showWelcome);
+$('btn-kiosk-fullscreen').addEventListener('click', () => setFullscreen(true));
+document.addEventListener('fullscreenchange', () => {
+    $('btn-kiosk-fullscreen').hidden = !state.user || state.ui === 'admin' || Boolean(window.boothKiosk) || Boolean(document.fullscreenElement);
+});
+window.addEventListener('popstate', syncRoute);
+$('kiosk-unlock-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (state.busy || !state.user || state.ui === 'admin' || $('btn-kiosk-unlock-submit').disabled) return;
+    state.busy = true;
+    $('btn-kiosk-unlock-submit').disabled = true;
+    $('btn-kiosk-operator').disabled = true;
+    $('btn-start-photo-session').disabled = true;
+    const cancelRequested = !$('kiosk-cancel-wrap').hidden && $('kiosk-cancel-active').checked;
+    const cancelId = state.unlockSessionId;
+    $('kiosk-unlock-error').hidden = true;
+    try {
+        const result = await api('POST', '/auth/login', { username: state.user.username, password: $('kiosk-unlock-password').value });
+        state.user = result.user;
+        state.csrf = result.csrf_token;
+        const active = (await api('GET', '/sessions/active')).active_session;
+        if (active) {
+            if (!cancelRequested || active.id !== cancelId) throw new Error('Còn lượt chụp đang mở. Hãy hoàn tất hoặc xác nhận hủy đúng lượt này.');
+            if (active.active_job || active.print_summary?.has_active || active.print_summary?.has_unknown
+                || !['NEW', 'CAPTURED', 'REVIEW'].includes(active.state)) {
+                throw new Error('Lượt chụp hoặc lệnh in đang cần xử lý. Không thể tự động hủy.');
+            }
+            await api('POST', `/sessions/${active.id}/cancel`, { revision: active.revision });
+        }
+        resetPhotoSession();
+        state.runBranding = null;
+        state.unlockSessionId = null;
+        setUi('admin');
+        state.view = 'workspace';
+        render();
+        await setFullscreen(false);
+        await loadDashboardEvent();
+    } catch (error) {
+        $('kiosk-unlock-error').textContent = error.message || 'Không xác thực được người vận hành.';
+        $('kiosk-unlock-error').hidden = false;
+    } finally {
+        $('kiosk-unlock-password').value = '';
+        $('btn-kiosk-unlock-submit').disabled = false;
+        state.busy = false;
+        render();
+    }
+});
 $('filter-search').addEventListener('input', () => { state.lutQuery = $('filter-search').value; renderSelection(); });
 $('btn-beauty-test').addEventListener('click', async () => {
     if (diagnosticRequest || diagnosticPending) return;
@@ -1164,7 +1461,7 @@ $('btn-beauty-test').addEventListener('click', async () => {
         $('btn-beauty-test').disabled = diagnosticPending;
     }
 });
-$('btn-nav-settings').addEventListener('click', () => run(loadSettings));
+$('btn-nav-settings').addEventListener('click', () => run(() => showAdminView('settings')));
 $('event-no-limit').addEventListener('change', updateEventLimit);
 $('event-category').addEventListener('change', updateEventPreviews);
 $('event-preview-template').addEventListener('change', () => { $('event-frame-preview').hidden = true; });
@@ -1201,7 +1498,8 @@ for (const kind of ['logo', 'banner']) {
         showBrandImage(kind, event.target.checked ? null : state.settings[kind + '_url']);
     });
 }
-$('btn-nav-health').addEventListener('click', () => { $('health-panel').hidden = !$('health-panel').hidden; health(); });
+$('btn-nav-health').addEventListener('click', () => run(() => showAdminView(state.view === 'health' ? 'workspace' : 'health')));
+$('btn-dashboard-health').addEventListener('click', () => run(() => showAdminView('health')));
 document.querySelectorAll('.beauty-preset-btn').forEach((button) => {
     button.addEventListener('click', () => run(async () => {
         if (!state.session) return;
@@ -1292,7 +1590,9 @@ $('btn-activate-template').addEventListener('click', () => run(async () => {
     toast('Template đã sẵn sàng cho phiên mới.');
 }));
 document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => {
+    if (state.busy && ['modal-kiosk-unlock', 'modal-retake-select'].includes(button.dataset.close)) return;
     $(button.dataset.close).hidden = true;
+    if (button.dataset.close === 'modal-kiosk-unlock') $('kiosk-unlock-password').value = '';
     if (button.dataset.close === 'modal-print-confirm') state.print = null;
     if (button.dataset.close === 'modal-lut-editor') closeLutEditor();
 }));
@@ -1494,7 +1794,7 @@ setInterval(async () => {
     if (!state.user || state.busy || refreshingEvent) return;
     const current = state.session;
     const print = $('modal-print-confirm').hidden ? null : state.print;
-    const target = print?.session || (state.view === 'workspace' && state.step === 5 && current?.current_final ? current : null);
+    const target = print?.session || (state.ui === 'booth' && state.step === 5 && current?.current_final ? current : null);
     const settings = state.view === 'settings' ? state.settings : null;
     if (!target && !settings) return;
     refreshingEvent = true;

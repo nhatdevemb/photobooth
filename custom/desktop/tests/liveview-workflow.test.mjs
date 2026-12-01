@@ -100,6 +100,15 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
     await page.locator('#login-password').fill('LiveviewPrivate123!');
     await page.locator('#btn-login-submit').click();
     await page.locator('#btn-new-session').waitFor();
+    const returnAdmin = async () => {
+        await page.locator('#welcome-view').waitFor();
+        assert.equal(await page.locator('#auth-user-bar').isVisible(), false);
+        await page.locator('#btn-kiosk-operator').click();
+        await page.locator('#kiosk-unlock-password').fill('LiveviewPrivate123!');
+        await page.locator('#btn-kiosk-unlock-submit').click();
+        await page.locator('#admin-dashboard').waitFor();
+        assert.ok(new URL(page.url()).pathname === '/admin');
+    };
     const checkCameraOff = async (label) => {
         assert.equal(await page.locator('#liveview-panel').isHidden(), true, label);
         const before = frames;
@@ -141,6 +150,7 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
     };
     const firstEvent = sessionCycle ? await settingsSave('Minh và Lan', 'wedding', 'frame-1.jpg') : null;
     await page.locator('#btn-new-session').click();
+    await page.locator('#btn-start-photo-session').click();
     await page.locator('[data-layout-id=single]').click();
     await checkCameraOff('Layout selection');
     assert.equal(await page.locator('#btn-next').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight), true, 'Layout footer below viewport');
@@ -165,7 +175,7 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
         assert.equal(shutters, 0, 'Restarting the supervisor must not fire the shutter');
         console.log('Verified Electron supervisor recovery with the same session and resumed live view.');
     }
-    assert.equal(await page.locator('#btn-next').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight), true, 'Capture footer below viewport');
+    assert.equal(await page.locator('#btn-auto-capture-all').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight), true, 'Capture footer below viewport');
     let displayed = 0;
     await page.exposeFunction('frameDisplayed', () => { displayed++; });
     await page.locator('#live-preview-img').evaluate((image) => image.addEventListener('load', () => window.frameDisplayed()));
@@ -232,6 +242,7 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
     await enterReview();
     const reviewFrames = frames;
     await page.locator('#btn-review-retake').click();
+    await page.locator('[data-retake-slot="1"]').click();
     await eventually(() => frames >= reviewFrames + 3, 'Live view did not resume for retake');
     assert.equal(await page.locator('#live-preview-img').isVisible(), true);
     await leaveCapture('[data-step="4"]');
@@ -282,6 +293,7 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
         assert.ok((await page.locator('#print-quota').textContent()).includes('Đã in 3/5'));
         assert.equal((await active()).print_quota.remaining, 2);
         await page.locator('#btn-close-session').click();
+        await returnAdmin();
         await eventually(() => page.locator('#btn-new-session').isVisible(), 'Cannot create a session after finishing');
         assert.equal(await active(), null);
         assert.equal(await page.locator('#modal-qr-img').isVisible(), false);
@@ -294,6 +306,7 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
         const oldHtml = await guestHtml(firstQr);
         assert.ok(oldHtml.includes(firstEvent.logo_url) && oldHtml.includes('Minh và Lan'));
         await page.locator('#btn-new-session').click();
+        await page.locator('#btn-start-photo-session').click();
         await eventually(() => page.locator('[data-step="1"]').getAttribute('aria-current').then(Boolean), 'New session did not return to layout selection');
         const second = await active();
         assert.notEqual(second.id, first.id);
@@ -343,6 +356,7 @@ test(sessionCycle ? 'packaged app keeps live view on capture only across two ses
         const nextHtml = await guestHtml(secondQr);
         assert.ok(nextHtml.includes(nextEvent.logo_url) && nextHtml.includes('Sinh nhật Bé Na'));
         await page.locator('#btn-close-session').click();
+        await returnAdmin();
         await eventually(() => page.locator('#btn-new-session').isVisible(), 'Second session could not close');
         assert.equal(await active(), null);
         assert.equal(await download(firstQr), first.current_final.sha256);

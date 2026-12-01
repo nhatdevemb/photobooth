@@ -1,7 +1,7 @@
 import { test, expect } from 'playwright/test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { login, cleanup } from './helpers.mjs';
+import { login, cleanup, startPhoto } from './helpers.mjs';
 
 test.afterEach(cleanup);
 
@@ -36,7 +36,7 @@ test('admin imports a mixed batch, previews intensity and uses the activated fil
     const filter = catalog.presets.find((item) => item.name === 'Portrait Upload E2E');
     expect(filter.intensity).toBe(65);
     await page.locator('#btn-nav-workspace').click();
-    await page.locator('#btn-new-session').click();
+    await startPhoto(page);
     for (const size of [{ width:1366,height:768 }, { width:1920,height:1080 }]) {
         await page.setViewportSize(size);
         expect(await page.locator('#btn-next').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
@@ -131,7 +131,7 @@ if (process.env.PB_DAEDAL_LUT_DIR) {
         const active = (await (await page.request.get('/custom/api/presets')).json()).presets.filter((item) => item.name.startsWith('DAEDAL '));
         expect(active).toHaveLength(20);
         await page.locator('#btn-nav-workspace').click();
-        await page.locator('#btn-new-session').click();
+        await startPhoto(page);
         await page.locator('[data-layout-id="single"]').click();
         await page.locator('#btn-next').click();
         await page.locator('#btn-auto-capture-all').click();

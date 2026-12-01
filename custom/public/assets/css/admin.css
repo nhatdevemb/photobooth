@@ -1,0 +1,94 @@
+/* Operator console: independent of the customer kiosk. */
+body[data-ui="admin"] {
+    --sidebar-width: 244px;
+    background: #f5f3f6;
+}
+body[data-ui="admin"] .app-header,
+body[data-ui="admin"] .sim-banner {
+    margin-left: var(--sidebar-width);
+}
+body[data-ui="admin"] .app-header {
+    padding: 14px 28px;
+    min-height: 68px;
+    justify-content: space-between;
+}
+body[data-ui="admin"] .app-header .brand { font-size: 1.35rem; }
+#admin-header-label { font-size: .78rem; letter-spacing: .12em; color: var(--muted); }
+body[data-ui="admin"] .admin-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--sidebar-width);
+    margin: 0;
+    padding: 26px 18px;
+    background: #302135;
+    color: #fff;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 8px;
+    overflow-y: auto;
+    z-index: 15;
+}
+.admin-nav-brand { font-weight: 800; font-size: 1.02rem; letter-spacing: .04em; margin-bottom: 22px; }
+.admin-nav-brand small { color: #d6c5d8; font-weight: 500; font-size: .72rem; margin-top: 5px; }
+body[data-ui="admin"] .admin-sidebar > span { display: block; padding: 0 8px; color: #e9dce8; }
+#current-user-display { font-size: 1rem; font-weight: 700; overflow-wrap: anywhere; }
+#current-role-badge { margin-bottom: 18px; font-size: .78rem; }
+body[data-ui="admin"] .admin-sidebar button {
+    width: 100%;
+    text-align: left;
+    font-size: .9rem;
+    color: #fff;
+    border-radius: 10px;
+    padding: 12px;
+    border: 1px solid transparent;
+    min-height: 48px;
+}
+body[data-ui="admin"] .admin-sidebar button[aria-current="page"],
+body[data-ui="admin"] .admin-sidebar button:hover:not(:disabled) { background: #744570; }
+body[data-ui="admin"] #btn-logout { margin-top: auto; border-color: #665369; }
+body[data-ui="admin"] .workspace, body[data-ui="admin"] .health-panel {
+    margin: 0 0 0 var(--sidebar-width);
+    width: calc(100% - var(--sidebar-width));
+    max-width: none;
+    padding: 28px;
+}
+body[data-ui="admin"] .health-panel {
+    margin-top: 24px;
+    margin-left: calc(var(--sidebar-width) + 28px);
+    width: calc(100% - var(--sidebar-width) - 56px);
+}
+body[data-ui="admin"] h1 { font-size: clamp(1.6rem, 2.5vw, 2.2rem); }
+body[data-ui="admin"] .section-heading { margin: 0 0 22px; align-items: start; }
+body[data-ui="admin"] .section-heading h1 { margin: 7px 0 0; }
+.dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 24px; }
+.dashboard-grid .panel { padding: 28px; }
+.dashboard-grid h2 { margin: 12px 0; font-size: 1.45rem; }
+.dashboard-start { margin-top: 28px; }
+.dashboard-start .primary, #dashboard-active .primary { min-height: 60px; font-size: 1.12rem; width: 100%; }
+#dashboard-active { display: grid; gap: 12px; margin-top: 24px; }
+#dashboard-active #btn-restart-session { border-color: #bda6b9; }
+.dashboard-session .session-toolbar { flex-wrap: wrap; margin-bottom: 8px; font-size: .9rem; }
+#dashboard-health-summary, #dashboard-warnings { overflow-wrap: anywhere; }
+#dashboard-warnings p { color: var(--color-warning); font-size: .9rem; }
+body[data-ui="admin"] .event-settings fieldset { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+body[data-ui="admin"] .admin-template-list { gap: 16px; }
+body[data-ui="admin"] .table-scroll { box-shadow: none; }
+@media (max-width: 1000px) {
+    body[data-ui="admin"] { --sidebar-width: 204px; }
+    body[data-ui="admin"] .workspace { padding: 20px; }
+    .dashboard-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 700px) {
+    body[data-ui="admin"] .app-header, body[data-ui="admin"] .sim-banner,
+    body[data-ui="admin"] .workspace, body[data-ui="admin"] .health-panel {
+        margin-left: 0;
+        width: 100%;
+    }
+    body[data-ui="admin"] .admin-sidebar { position: static; width: auto; flex-direction: row; flex-wrap: wrap; padding: 10px; }
+    body[data-ui="admin"] .admin-sidebar button { width: auto; }
+    body[data-ui="admin"] .admin-sidebar > span, .admin-nav-brand { display: none; }
+    body[data-ui="admin"] .health-panel { margin-top: 0; }
+}

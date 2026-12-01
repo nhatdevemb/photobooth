@@ -167,6 +167,23 @@ final class OperatorWorkflowTest extends TestCase
         return $this->apiRequest('GET', "/custom/api/sessions/{$id}")['json'];
     }
 
+    public function testKioskBrandingUsesAuthenticatedReadOnlyOperatorRoute(): void
+    {
+        $path = '/custom/api/event/branding';
+        self::assertSame(401, $this->apiRequest('GET', $path, null, '', '')['status']);
+        $operator = $this->apiRequest('GET', $path);
+        self::assertSame(200, $operator['status']);
+        $admin = $this->apiRequest('GET', $path, null, $this->adminCookie);
+        self::assertSame(200, $admin['status']);
+        self::assertSame($admin['json'], $operator['json']);
+        self::assertSame(['id', 'branding', 'logo_url', 'banner_url'], array_keys($operator['json']));
+        self::assertArrayHasKey('name', $operator['json']['branding']);
+        self::assertArrayHasKey('color', $operator['json']['branding']);
+        self::assertArrayNotHasKey('quota', $operator['json']);
+        self::assertSame(403, $this->apiRequest('GET', $path, null, $this->operatorCookie, $this->operatorCsrf, null, [], [], 'guest')['status']);
+        self::assertSame(403, $this->apiRequest('GET', '/custom/api/admin/settings')['status']);
+    }
+
     public function testEventSnapshotsAndPrintQuotaSurviveQueuedAndPartialPrints(): void
     {
         $settingsPath = '/custom/api/admin/settings';

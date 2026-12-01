@@ -1,21 +1,23 @@
 import { test, expect } from 'playwright/test';
-import { login, setup, review, cleanup } from './helpers.mjs';
+import { login, setup, review, cleanup, unlockKiosk, startPhoto } from './helpers.mjs';
 test.afterEach(cleanup);
 
-test('locked configuration requires a new session, while retake keeps all choices', async ({ page }) => {
+test('retake from Review preserves choices; explicit cancel permits a fresh run', async ({ page }) => {
     await login(page);
     await review(page);
     const previousCode = await page.locator('#session-code-display').textContent();
     await expect(page.locator('[data-step="1"]')).toBeDisabled();
-    await expect(page.locator('[data-step="2"]')).toBeDisabled();
-    await expect(page.locator('[data-step="3"]')).toBeDisabled();
+    await expect(page.locator('[data-step="2"]')).toBeEnabled();
+    await expect(page.locator('[data-step="3"]')).toBeEnabled();
     await page.locator('#btn-review-retake').click();
-    await page.locator('[data-slot="2"]').click();
-    await expect(page.locator('.slot-card').nth(1)).toContainText('v2');
-    await page.locator('#btn-next').click();
+    await page.locator('[data-retake-slot="2"]').click();
+    await expect(page.locator('#slots-container button')).toHaveCount(0);
+    await page.locator('#btn-auto-capture-all').click();
+    await expect(page.locator('.slot-card').nth(1)).toHaveAttribute('data-photo-version', '2');
+    await page.locator('[data-step="5"]').click();
     await expect(page.locator('#btn-finalize-session')).toBeEnabled();
-    page.once('dialog', (dialog) => dialog.accept());
-    await page.locator('#btn-restart-session').click();
+    await unlockKiosk(page, false, true);
+    await startPhoto(page);
     await expect(page.locator('[data-step="1"]')).toHaveAttribute('aria-current', 'step');
     await expect(page.locator('#session-code-display')).not.toHaveText(previousCode);
     await expect(page.locator('[data-lut-id="original"]')).toHaveAttribute('aria-pressed', 'true');
@@ -52,7 +54,16 @@ test('closed history reprint and share preserve the active session', async ({ pa
     await page.locator('#btn-confirm-print-submit').click();
     await expect(page.locator('#session-prints-list')).toContainText('COMPLETED');
     await page.locator('#btn-close-session').click();
-    await page.locator('#btn-new-session').click();
+    await expect(page.locator('#complete-view')).toBeVisible();
+    await unlockKiosk(page);
+    // An existing active session can be resumed from Admin; history operations must not replace it.
+    const auth = await (await page.request.get('/custom/api/auth/me')).json();
+    const created = await page.request.post('/custom/api/sessions', {
+        headers: { 'X-CSRF-Token': auth.csrf_token, 'Idempotency-Key': crypto.randomUUID() }, data: {},
+    });
+    expect(created.ok()).toBeTruthy();
+    await page.reload();
+    await expect(page.locator('#btn-resume-session')).toBeVisible();
     await expect(page.locator('#session-code-display')).toHaveText(/^PB-/);
     await expect(page.locator('#session-code-display')).not.toHaveText(previousCode);
     const newCode = await page.locator('#session-code-display').textContent();
@@ -62,7 +73,7 @@ test('closed history reprint and share preserve the active session', async ({ pa
     await page.locator('#btn-detail-share').click();
     await expect(page.locator('#history-qr img')).toBeVisible();
     await page.locator('#btn-detail-reprint').click();
-    await expect(page.locator('#modal-print-action-label')).toContainText('reprint');
+    await expect(page.locator('#modal-print-action-label')).toContainText('In lại');
     await expect(page.locator('#modal-print-session-code')).toHaveText(previousCode);
     await page.locator('#btn-confirm-print-submit').click();
     await expect(row).toContainText('Đã in: 2');
@@ -81,12 +92,20 @@ test('UNKNOWN warns before reprint and admin resolution never submits automatica
     await page.locator('#btn-open-print-modal').click();
     await expect(page.locator('#modal-print-unknown-warning')).toBeVisible();
     await page.locator('[data-close="modal-print-confirm"]').click();
-    await page.locator('.btn-resolve-print').click();
+    const code = await page.locator('#session-code-display').textContent();
+    const finalSession = (await (await page.request.get('/custom/api/sessions/active')).json()).active_session;
+    await page.locator('#btn-close-session').click();
+    await expect(page.locator('#complete-view')).toBeVisible();
+    await unlockKiosk(page, true);
+    await page.locator('#btn-nav-history').click();
+    await page.locator('#history-table-body tr').filter({ hasText: code }).locator('.btn-history-detail').click();
+    await page.locator('#modal-history-body').getByRole('button', { name: 'Đối chiếu UNKNOWN' }).click();
     await page.locator('#resolve-outcome').selectOption('confirmed_not_printed');
     await page.locator('#resolve-note').fill('Đã đối chiếu khay giấy trong kiểm thử mô phỏng.');
     await page.locator('#btn-resolve-unknown-submit').click();
     await expect(page.locator('#modal-resolve-unknown')).toBeHidden();
-    await expect(page.locator('#session-prints-list')).toContainText('FAILED');
-    const session = (await (await page.request.get('/custom/api/sessions/active')).json()).active_session;
+    const session = await (await page.request.get('/custom/api/sessions/' + finalSession.id)).json();
     expect(session.print_summary.requests).toHaveLength(1);
+    expect(session.print_summary.requests[0].status).toBe('FAILED');
+    expect((await (await page.request.get('/custom/api/sessions/active')).json()).active_session).toBeNull();
 });

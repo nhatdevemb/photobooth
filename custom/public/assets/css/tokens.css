@@ -1,0 +1,78 @@
+:root {
+    --color-primary: #743c70;
+    --color-background: #f7f4f1;
+    --color-surface: #ffffff;
+    --color-text: #291e2c;
+    --color-text-muted: #655963;
+    --color-accent: #f3e8f1;
+    --color-success: #2f785a;
+    --color-warning: #9a6415;
+    --color-error: #b63e49;
+    --ink: var(--color-text);
+    --muted: var(--color-text-muted);
+    --purple: var(--color-primary);
+    --deep: var(--color-primary);
+    --line: #ded4dc;
+    --panel: var(--color-surface);
+    --event-accent: var(--color-primary);
+    --radius-card: 16px;
+    --touch-target: 48px;
+    background: var(--color-background);
+}
+body {
+    background: var(--color-background);
+    color: var(--color-text);
+}
+button, input, select, textarea {
+    min-height: var(--touch-target);
+}
+button {
+    border-radius: 12px;
+    border-color: var(--line);
+    background: var(--color-surface);
+    color: var(--color-text);
+    box-shadow: none;
+}
+button:hover:not(:disabled) {
+    background: var(--color-accent);
+    box-shadow: none;
+}
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+    outline: 3px solid var(--color-primary);
+    outline-offset: 3px;
+}
+.primary, .primary:hover:not(:disabled) {
+    background: var(--color-primary);
+    color: white;
+    border: 1px solid var(--color-primary);
+    box-shadow: none;
+}
+.primary:hover:not(:disabled) { background: #61325e; }
+.outline { background: transparent; border: 1px solid var(--color-primary); }
+.panel {
+    background: var(--color-surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-card);
+    box-shadow: 0 3px 14px #291e2c08;
+}
+.subtitle, .muted, .preview-caption { color: var(--color-text-muted); }
+.app-header {
+    border-radius: 0;
+    background: var(--color-surface);
+    color: var(--color-text);
+    border-bottom: 1px solid var(--line);
+    box-shadow: none;
+}
+.brand { color: var(--color-primary); }
+.brand > span:first-child { transform: none; }
+.sim-banner { background: var(--color-accent); color: var(--color-primary); }
+.login-wrap { padding: 8vh 20px; }
+.login-card { max-width: 480px; }
+.login-card .primary { min-height: 56px; }
+.eyebrow { color: var(--color-primary); letter-spacing: .1em; font-size: .72rem; font-weight: 700; }
+.modal { background: var(--color-surface); }
+.alert { background: #fff4e3; color: #75490b; }
+.alert.error, .toast.error { background: #fff0f2; color: #96313e; }
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}

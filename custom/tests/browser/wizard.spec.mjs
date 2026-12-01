@@ -1,5 +1,5 @@
 import { test, expect } from 'playwright/test';
-import { login, setup, style, review, cleanup } from './helpers.mjs';
+import { login, setup, style, review, cleanup, unlockKiosk, startPhoto } from './helpers.mjs';
 test.afterEach(cleanup);
 
 test('four-shot wizard persists locked choices and produces the approved print', async ({ page }, info) => {
@@ -31,6 +31,9 @@ test('four-shot wizard persists locked choices and produces the approved print',
     await page.locator('#btn-confirm-print-submit').click();
     await expect(page.locator('#session-prints-list')).toContainText('COMPLETED');
     await page.locator('#btn-close-session').click();
+    await expect(page.locator('#complete-view')).toBeVisible();
+    await expect(page.locator('#auth-user-bar')).toBeHidden();
+    await unlockKiosk(page);
     await expect(page.locator('#btn-new-session')).toBeVisible();
 });
 
@@ -49,6 +52,8 @@ for (const layout of ['single', 'strip-three', 'postcard-three']) {
         await page.locator('#btn-finalize-session').click();
         await expect(page.locator('#modal-qr-img')).toBeVisible();
         await page.locator('#btn-close-session').click();
+        await expect(page.locator('#complete-view')).toBeVisible();
+        await unlockKiosk(page);
         await expect(page.locator('#btn-new-session')).toBeVisible();
         expect(errors).toEqual([]);
     });
@@ -79,7 +84,7 @@ with zipfile.ZipFile(sys.argv[2],'w',zipfile.ZIP_DEFLATED) as z:
     await page.locator('#btn-activate-template').click();
     await expect(card).toContainText('active');
     await page.locator('#btn-nav-workspace').click();
-    await page.locator('#btn-new-session').click();
+    await startPhoto(page);
     for (const size of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }]) {
         await page.setViewportSize(size);
         await expect(page.locator('#liveview-panel')).toBeHidden();

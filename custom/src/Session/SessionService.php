@@ -282,7 +282,7 @@ final class SessionService
                 throw new ApiException('TEMPLATE_LAYOUT_MISMATCH', 'Template không khớp bố cục.', 422);
             }
             $step = (int) ($payload['ui_step'] ?? $session['ui_step']);
-            if ($step < 1 || $step > 4) {
+            if ($step < 1 || $step > 5) {
                 throw new ApiException('INVALID_INPUT', 'Bước cấu hình không hợp lệ.', 422);
             }
             $beautyPreset = (string) ($payload['beauty_preset'] ?? $session['beauty_preset'] ?? 'natural');
@@ -306,6 +306,9 @@ final class SessionService
                 || $template['id'] !== $session['template_id'] || $template['version'] !== $session['template_version']
                 || $beautyPreset !== $session['beauty_preset'] || $beautySmooth !== (int) $session['beauty_smooth']
                 || $beautyBrighten !== (int) $session['beauty_brighten'] || $beautyTone !== (int) $session['beauty_tone'];
+            if ($step === 5 && isset($payload['ui_step']) && ($session['state'] !== 'REVIEW' || $session['current_render_id'] === null || $styleChanged)) {
+                throw new ApiException('INVALID_INPUT', 'Chỉ có thể trở lại bước duyệt khi bản dựng hiện tại còn hợp lệ.', 422);
+            }
             if ($layoutLocked && $styleChanged) {
                 // A new style needs a new render; published originals and historic finals stay immutable.
                 $pdo->prepare('UPDATE renders SET valid=0 WHERE session_id=:id')->execute([':id' => $sessionId]);

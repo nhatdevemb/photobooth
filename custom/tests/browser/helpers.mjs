@@ -9,10 +9,31 @@ export async function login(page, admin = false)
     await expect(page.locator('#workspace-view')).toBeVisible();
 }
 
+export async function unlockKiosk(page, admin = false, cancelActive = false)
+{
+    if (await page.locator('#complete-view').isVisible()) await page.locator('#btn-complete-return').click();
+    await page.locator('#btn-kiosk-operator').click();
+    if (cancelActive) await page.locator('#kiosk-cancel-active').check();
+    await page.locator('#kiosk-unlock-password').fill(admin ? 'AdminPass123!' : 'OperatorPass123!');
+    await page.locator('#btn-kiosk-unlock-submit').click();
+    await expect(page.locator('#admin-dashboard')).toBeVisible();
+    await expect(page.locator('#auth-user-bar')).toBeVisible();
+    await expect(page).toHaveURL(/\/admin$/);
+}
+
+export async function startPhoto(page)
+{
+    if (await page.locator('#admin-dashboard').isVisible()) await page.locator('#btn-new-session').click();
+    await expect(page.locator('#welcome-view')).toBeVisible();
+    await page.locator('#btn-start-photo-session').click();
+    await expect(page).toHaveURL(/\/booth$/);
+    await expect(page.locator('#auth-user-bar')).toBeHidden();
+    await expect(page.locator('[data-step="1"]')).toHaveAttribute('aria-current', 'step');
+}
+
 export async function setup(page, layout = 'postcard-three')
 {
-    await page.locator('#btn-new-session').click();
-    await expect(page.locator('[data-step="1"]')).toHaveAttribute('aria-current', 'step');
+    await startPhoto(page);
     await page.locator('[data-layout-id="' + layout + '"]').click();
     await page.locator('#btn-next').click();
     await expect(page.locator('[data-step="2"]')).toHaveAttribute('aria-current', 'step');

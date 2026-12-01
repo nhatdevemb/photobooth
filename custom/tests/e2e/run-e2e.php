@@ -353,7 +353,7 @@ $sharePath = (string) parse_url((string) $shareResp['json']['url'], PHP_URL_PATH
 $dlPath = (string) parse_url((string) $shareResp['json']['download_url'], PHP_URL_PATH);
 
 $guestViewer = httpCall($guestBase, 'GET', $sharePath);
-assertCond($guestViewer['status'] === 200 && str_contains($guestViewer['body'], 'Tải ảnh JPEG chất lượng cao'), 'Guest LAN viewer must return 200 HTML');
+assertCond($guestViewer['status'] === 200 && str_contains($guestViewer['body'], 'Tải ảnh về máy'), 'Guest LAN viewer must return 200 HTML');
 
 $guestDl = httpCall($guestBase, 'GET', $dlPath);
 assertCond($guestDl['status'] === 200 && hash('sha256', $guestDl['body']) === $finalSha, 'Guest LAN download must match finalized SHA-256');

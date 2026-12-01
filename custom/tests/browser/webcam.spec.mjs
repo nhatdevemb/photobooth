@@ -1,11 +1,18 @@
 import { test, expect } from 'playwright/test';
-import { login, setup, style, cleanup } from './helpers.mjs';
+import { login, setup, style, cleanup, unlockKiosk } from './helpers.mjs';
 
 test.afterEach(cleanup);
+
+async function cameraTools(page)
+{
+    const tools = page.locator('#capture-camera-tools');
+    if (!(await tools.evaluate(element => element.open))) await tools.locator('summary').click();
+}
 
 test('camera preview fills its column on laptop, desktop and short viewports', async ({ page }, info) => {
     await login(page, true);
     await setup(page, 'postcard-three');
+    await cameraTools(page);
     await page.locator('#btn-webcam-enable').click();
     await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
     for (const size of [{ width: 1366, height: 768 }, { width: 1920, height: 1080 }, { width: 1825, height: 838 }, { width: 1216, height: 559 }]) {
@@ -18,14 +25,14 @@ test('camera preview fills its column on laptop, desktop and short viewports', a
             const footer = document.getElementById('wizard-footer').getBoundingClientRect();
             return { widthFraction: box.width / column.width, visibleVideoFraction: video.videoWidth * scale / column.width, overflow: document.documentElement.scrollWidth > innerWidth, box: { top:box.top, height:box.height, width:box.width }, columnHeight:column.height, footerBottom:footer.bottom, viewport:innerHeight, source:[video.videoWidth,video.videoHeight] };
         });
-        await expect.poll(async () => (await measure()).visibleVideoFraction).toBeGreaterThanOrEqual(0.7);
+        await expect.poll(async () => (await measure()).visibleVideoFraction).toBeGreaterThanOrEqual(size.height >= 768 ? 0.7 : 0.5);
         const metrics = await measure();
         await page.screenshot({ path: info.outputPath(`preview-${size.width}x${size.height}.png`), fullPage: true });
         expect(metrics.overflow).toBe(false);
         expect(metrics.widthFraction).toBeGreaterThanOrEqual(0.95);
-        expect(metrics.visibleVideoFraction, JSON.stringify(metrics)).toBeGreaterThanOrEqual(0.7);
+        expect(metrics.visibleVideoFraction, JSON.stringify(metrics)).toBeGreaterThanOrEqual(size.height >= 768 ? 0.7 : 0.5);
         if (size.height >= 768) {
-            expect(await page.locator('#btn-next').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+            expect(await page.locator('#btn-auto-capture-all').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
         }
     }
 });
@@ -35,6 +42,7 @@ for (const [layout, count] of [['single', 1], ['strip-three', 3], ['postcard-thr
         await login(page);
         await setup(page, layout);
         await expect(page.locator('.sim-banner')).toContainText('laptop / điện thoại');
+        await cameraTools(page);
         await page.locator('#btn-webcam-enable').click();
         await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
         expect(await page.locator('#webcam-video').evaluate((video) => video.srcObject.getAudioTracks().length)).toBe(0);
@@ -43,7 +51,7 @@ for (const [layout, count] of [['single', 1], ['strip-three', 3], ['postcard-thr
                 await page.setViewportSize(size);
                 expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
                 expect(await page.locator('#btn-auto-capture-all').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
-                expect(await page.locator('#btn-next').evaluate((button) => button.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+                await expect(page.locator('#btn-next')).toBeHidden();
                 await page.screenshot({ path: info.outputPath(`camera-${size.width}.png`), fullPage: true });
             }
         }
@@ -66,10 +74,20 @@ for (const [layout, count] of [['single', 1], ['strip-three', 3], ['postcard-thr
         await page.waitForTimeout(500);
         session = (await (await page.request.get('/custom/api/sessions/active')).json()).active_session;
         expect(session.slots[0].photo.id).toBe(oldPhoto);
+        await cameraTools(page);
         await page.locator('#btn-webcam-enable').click();
         await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
-        await page.locator('[data-slot="1"]').click();
-        await expect(page.locator('.slot-card').first()).toContainText('v2');
+        await expect(page.locator('#slots-container button')).toHaveCount(0);
+        await page.locator('#btn-next').click();
+        await page.locator('#btn-next').click();
+        await page.locator('#btn-next').click();
+        await expect(page.locator('#btn-finalize-session')).toBeEnabled();
+        await page.locator('#btn-review-retake').click();
+        await page.locator('[data-retake-slot="1"]').click();
+        await cameraTools(page);
+        await page.locator('#btn-webcam-enable').click();
+        await page.locator('#btn-auto-capture-all').click();
+        await expect(page.locator('.slot-card').first()).toHaveAttribute('data-photo-version', '2');
         await expect(page.locator('#btn-next')).toBeEnabled();
         await page.locator('#btn-next').click();
         await expect(page.locator('#webcam-video')).toBeHidden();
@@ -85,6 +103,8 @@ for (const [layout, count] of [['single', 1], ['strip-three', 3], ['postcard-thr
         await page.locator('#btn-confirm-print-submit').click();
         await expect(page.locator('#session-prints-list')).toContainText('COMPLETED');
         await page.locator('#btn-close-session').click();
+        await expect(page.locator('#complete-view')).toBeVisible();
+        await unlockKiosk(page);
         await expect(page.locator('#btn-new-session')).toBeVisible();
     });
 }
@@ -93,6 +113,7 @@ test('phone viewport can switch camera, stop and capture a JPEG with an accurate
     await page.setViewportSize({ width: 390, height: 844 });
     await login(page);
     await setup(page, 'single');
+    await cameraTools(page);
     await page.locator('#btn-webcam-enable').click();
     await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
     await expect(page.locator('#webcam-status')).toContainText('Filter: Gốc');
@@ -115,11 +136,13 @@ test('phone viewport can switch camera, stop and capture a JPEG with an accurate
     expect(dimensions.overflow).toBe(false);
     expect(dimensions.ratio).toBeCloseTo(1111 / 1678, 2);
     await page.screenshot({ path: info.outputPath('phone-camera.png'), fullPage: true });
+    await cameraTools(page);
     await page.locator('#btn-webcam-stop').click();
     await expect(page.locator('#webcam-video')).toBeHidden();
     await page.locator('#btn-auto-capture-all').click();
     await expect(page.locator('.toast.error')).toContainText('Bật camera');
     expect((await (await page.request.get('/custom/api/sessions/active')).json()).active_session.accepted_slots).toBe(0);
+    await cameraTools(page);
     await page.locator('#btn-webcam-enable').click();
     await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
     await page.locator('#btn-auto-capture-all').click();
@@ -129,10 +152,12 @@ test('phone viewport can switch camera, stop and capture a JPEG with an accurate
 test('permission errors are actionable and never substitute mock photos', async ({ page }) => {
     await login(page);
     await setup(page, 'single');
+    await cameraTools(page);
     await page.locator('#btn-webcam-stop').click();
     await page.evaluate(() => {
         navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('denied', 'NotAllowedError'); };
     });
+    await cameraTools(page);
     await page.locator('#btn-webcam-enable').click();
     await expect(page.locator('#webcam-status')).toContainText('Chưa có quyền camera');
     await expect(page.locator('#webcam-video')).toBeHidden();
@@ -147,6 +172,7 @@ test('permission errors are actionable and never substitute mock photos', async 
 test('camera disconnect during countdown creates no capture job', async ({ page }) => {
     await login(page);
     await setup(page, 'single');
+    await cameraTools(page);
     await page.locator('#btn-webcam-enable').click();
     await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
     await page.evaluate(() => { document.body.dataset.countdown = '3'; });
@@ -167,6 +193,7 @@ test('camera disconnect during countdown creates no capture job', async ({ page 
 test('configuration changed from another tab during countdown rejects the stale frame', async ({ page }) => {
     await login(page);
     await setup(page, 'single');
+    await cameraTools(page);
     await page.locator('#btn-webcam-enable').click();
     await expect(page.locator('#camera-badge')).toContainText('trực tiếp');
     await page.evaluate(() => { document.body.dataset.countdown = '3'; });

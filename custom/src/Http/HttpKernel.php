@@ -449,6 +449,17 @@ final class HttpKernel
         if ($method === 'GET' && $route === '/layouts') {
             return $this->jsonResponse(200, ['items'=>$this->container->catalog->layouts()], $requestId);
         }
+        // Authenticated kiosk clients need presentation data, not admin settings.
+        if ($method === 'GET' && $route === '/event/branding') {
+            $settings = $this->container->events->view();
+            $branding = array_intersect_key($settings['configuration'], array_flip(['name', 'color', 'footer']));
+            return $this->jsonResponse(200, [
+                'id' => $settings['id'],
+                'branding' => $branding,
+                'logo_url' => $settings['logo_url'],
+                'banner_url' => $settings['banner_url'],
+            ], $requestId);
+        }
         if ($route === '/admin/settings' && in_array($method, ['GET', 'POST'], true)) {
             $this->container->authService->assertAdmin($authContext);
             $settings = $method === 'GET' ? $this->container->events->view(($query['status'] ?? '') !== '1')

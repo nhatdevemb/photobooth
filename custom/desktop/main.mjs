@@ -71,6 +71,14 @@ async function loadSettings() {
     catch { return {}; }
 }
 
+function setKiosk(enabled)
+{
+    if (!window || window.isDestroyed()) return;
+    window.setKiosk(enabled);
+    window.setFullScreen(enabled);
+    window.setMenuBarVisibility(!enabled);
+}
+
 async function openSetup() {
     await mkdir(data, { recursive: true });
     window = new BrowserWindow({ show: process.env.PB_DESKTOP_TEST !== '1', width: 1366, height: 850, minWidth: 900, minHeight: 600, title: 'Photobooth Operator', webPreferences: { preload: path.join(directory, 'preload.cjs'), nodeIntegration: false, contextIsolation: true, sandbox: true } });
@@ -100,6 +108,21 @@ async function openSetup() {
 function assertSetup(event) {
     if (event.sender !== window?.webContents || event.senderFrame?.url !== setupUrl) throw new Error('Chỉ màn hình thiết lập được gọi chức năng này.');
 }
+
+ipcMain.handle('booth:kiosk', (event, enabled) => {
+    const frame = event.senderFrame;
+    const origin = `http://127.0.0.1:${window?.operatorPort}`;
+    if (!ready || !window || event.sender !== window.webContents || frame !== window.webContents.mainFrame
+        || typeof enabled !== 'boolean' || !frame?.url) {
+        throw new Error('Yêu cầu kiosk không hợp lệ.');
+    }
+    const url = new URL(frame.url);
+    if (url.origin !== origin || (enabled && url.pathname !== '/booth')) {
+        throw new Error('Chỉ giao diện vận hành cục bộ được đổi chế độ kiosk.');
+    }
+    setKiosk(enabled);
+    return { fullscreen: window.isFullScreen(), kiosk: window.isKiosk() };
+});
 
 ipcMain.handle('setup:info', async (event) => {
     assertSetup(event);
@@ -249,11 +272,13 @@ async function recoverSupervisor(python, env, settings, generation, reason) {
 
 function showRuntimeFailure(reason) {
     if (!window || window.isDestroyed()) return;
+    setKiosk(false);
     void window.loadURL(setupUrl).catch(() => {});
     dialog.showErrorBox('Dịch vụ đã dừng', reason + '\nXem logs/desktop-runtime.log và khởi động lại để phục hồi phiên.');
 }
 
 async function stopRuntime() {
+    setKiosk(false);
     ready = false;
     runtimeGeneration++;
     const child = supervisor;

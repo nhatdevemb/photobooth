@@ -171,7 +171,7 @@ if (str_starts_with($path, '/custom/api/') || str_starts_with($path, '/share/'))
 }
 
 // Render Vietnamese Operator UI Shell on /, /custom, /index.php
-if (!in_array($path, ['/', '/custom', '/index.php'], true)) {
+if (!in_array($path, ['/', '/custom', '/index.php', '/login', '/booth', '/admin', '/admin/events', '/admin/history', '/admin/templates', '/admin/filters', '/admin/health'], true)) {
     http_response_code(404);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
@@ -202,48 +202,78 @@ header('Cache-Control: no-store');
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Photobooth — Chụp ảnh lưu niệm</title>
     <link rel="stylesheet" href="/custom/assets/css/operator.css">
+    <link rel="stylesheet" href="/custom/assets/css/tokens.css">
+    <link rel="stylesheet" href="/custom/assets/css/admin.css">
+    <link rel="stylesheet" href="/custom/assets/css/booth.css">
 </head>
-<body data-mock="<?= $cameraMode === 'mock' ? 'true' : 'false' ?>" data-camera="<?= htmlspecialchars($cameraMode, ENT_QUOTES, 'UTF-8') ?>" data-countdown="<?= $container->config->countdownSeconds ?>">
+<body data-ui="login" data-mock="<?= $cameraMode === 'mock' ? 'true' : 'false' ?>" data-camera="<?= htmlspecialchars($cameraMode, ENT_QUOTES, 'UTF-8') ?>" data-countdown="<?= $container->config->countdownSeconds ?>">
 <div class="sim-banner" role="status">Camera: <?= $isBrowserCamera ? 'laptop / điện thoại (trình duyệt)' : ($cameraMode === 'mock' ? 'ảnh MÔ PHỎNG (MOCK)' : ($cameraMode === 'digicamcontrol' ? 'Canon qua digiCamControl' : 'máy ảnh gphoto2')) ?> · Máy in: <?= $container->config->printerAdapter === 'mock' ? 'MÔ PHỎNG (MOCK) — không in giấy thật' : 'phần cứng' ?> · <?= $appVersion ?> · <?= $upstreamSha ?></div>
 <header class="app-header">
-    <div class="brand"><span aria-hidden="true">📸</span> Photobooth <span class="brand-sparkle" aria-hidden="true">✦</span></div>
+    <div class="brand"><span aria-hidden="true">✦</span> Photobooth <span id="booth-event-brand" hidden></span></div>
+    <span id="admin-header-label" hidden>BÀN VẬN HÀNH</span>
+    <button id="btn-kiosk-fullscreen" type="button" hidden>Toàn màn hình</button>
+    <button id="btn-kiosk-operator" type="button" hidden>Kết thúc phiên</button>
     <nav id="wizard-nav" class="step-nav" aria-label="Các bước chụp ảnh" hidden>
         <button type="button" data-step="1">1. Bố cục</button><span>—</span>
         <button type="button" data-step="2">2. Chụp ảnh</button><span>—</span>
         <button type="button" data-step="3">3. Filter</button><span>—</span>
         <button type="button" data-step="4">4. Template</button><span>—</span>
-        <button type="button" data-step="5">5. Duyệt / QR</button>
+        <button type="button" data-step="5">5. Duyệt ảnh</button><span>—</span><button type="button" data-step="6" disabled>6. In &amp; QR</button>
     </nav>
 </header>
-<div id="auth-user-bar" class="utility-bar" hidden>
+<aside id="auth-user-bar" class="utility-bar admin-sidebar" aria-label="Điều hướng quản trị" hidden>
+    <div class="admin-nav-brand">✦ PHOTOBOOTH <small>ADMIN CONSOLE</small></div>
     <span id="current-user-display"></span><span id="current-role-badge"></span>
-    <button id="btn-nav-workspace" type="button">Bàn chụp</button>
+    <button id="btn-nav-workspace" type="button">Tổng quan</button>
     <button id="btn-nav-history" type="button">Lịch sử</button>
     <button id="btn-nav-admin" type="button" hidden>Quản lý template</button>
     <button id="btn-nav-luts" type="button" hidden>Quản lý filter</button>
     <button id="btn-nav-settings" type="button" hidden>Cài đặt sự kiện</button>
     <button id="btn-nav-health" type="button">Trạng thái hệ thống</button>
     <button id="btn-logout" type="button">Đăng xuất</button>
-</div>
+</aside>
 <aside id="health-panel" class="panel health-panel" hidden><h2>Trạng thái hệ thống</h2><div id="health-summary">Đang kiểm tra…</div><p id="health-lkmagic"></p><p id="health-last-beauty"></p><p id="health-beauty-test" aria-live="polite"></p><button id="btn-beauty-test" type="button">Chạy thử Beauty</button><div id="health-warnings"></div></aside>
 <div id="toast-container" class="toast-container" role="status" aria-live="polite"></div>
 <main id="login-view" class="login-wrap">
     <form id="login-form" class="panel login-card"><span class="eyebrow">CHÀO MỪNG ĐẾN BÀN CHỤP</span><h1>Lưu lại khoảnh khắc của bạn ✨</h1>
-        <p>Đăng nhập để bắt đầu một phiên chụp mới.</p>
+        <p id="login-purpose">Đăng nhập để vận hành photobooth.</p>
         <label>Tên đăng nhập<input id="login-username" autocomplete="username" required></label>
         <label>Mật khẩu<input id="login-password" type="password" autocomplete="current-password" required></label>
         <p id="login-error" class="alert error" hidden></p><button id="btn-login-submit" class="primary" type="submit">Đăng nhập →</button>
     </form>
 </main>
+<main id="welcome-view" class="workspace booth-welcome" hidden>
+    <section class="welcome-card" aria-labelledby="welcome-title">
+        <img id="welcome-banner" class="welcome-banner" alt="" hidden>
+        <img id="welcome-logo" class="welcome-logo" alt="" hidden>
+        <span class="eyebrow">✦ PHOTOBOOTH · ĐANG VẬN HÀNH</span>
+        <h1 id="welcome-title">Lưu giữ những khoảnh khắc đáng nhớ</h1>
+        <p id="welcome-event-name" class="welcome-event" hidden></p>
+        <p id="welcome-event-footer" class="muted" hidden></p>
+        <button id="btn-start-photo-session" class="primary" type="button">BẮT ĐẦU CHỤP →</button>
+        <p class="welcome-hint">Chạm để bắt đầu lượt chụp của bạn</p>
+        <p id="welcome-error" class="alert error" role="alert" hidden></p>
+    </section>
+</main>
 <main id="workspace-view" class="workspace" hidden>
-    <div class="session-toolbar"><span id="session-code-display">Chưa có phiên đang mở</span><span id="session-state-badge"></span><strong id="session-event-name" hidden></strong>
-        <button id="btn-restart-session" type="button" hidden>Bắt đầu lại</button>
-    </div>
+    <section id="admin-dashboard" class="admin-dashboard" hidden>
+        <div class="section-heading"><div><span class="eyebrow">OPERATOR WORKSPACE</span><h1>Tổng quan sự kiện</h1></div></div>
+        <div class="dashboard-grid">
+            <section class="panel dashboard-session"><span class="eyebrow">PHIÊN VẬN HÀNH</span><h2 id="dashboard-event-name">Sự kiện hiện tại</h2>
+                <div class="session-toolbar"><span id="session-code-display">Chưa có phiên đang mở</span><span id="session-state-badge"></span><strong id="session-event-name" hidden></strong></div>
+                <p id="dashboard-quota" class="muted"></p>
+                <div id="empty-session" class="dashboard-start"><p>Kiểm tra thiết bị và mở kiosk phục vụ nhiều lượt khách liên tiếp.</p><button id="btn-new-session" type="button" class="primary">Bắt đầu phiên →</button></div>
+                <div id="dashboard-active" hidden><button id="btn-resume-session" type="button" class="primary">Khôi phục lượt chụp →</button><button id="btn-restart-session" type="button" hidden>Bắt đầu lại lượt chụp</button></div>
+            </section>
+            <section class="panel dashboard-health"><span class="eyebrow">THIẾT BỊ &amp; DỊCH VỤ</span><h2>Trạng thái hệ thống</h2><p id="dashboard-health-summary" role="status">Đang kiểm tra…</p><div id="dashboard-warnings"></div><button id="btn-dashboard-health" type="button">Xem chi tiết</button></section>
+        </div>
+    </section>
     <p id="configuration-summary" class="muted" hidden></p>
-    <div id="workspace-stage" class="workspace-stage">
-        <div id="liveview-panel" class="camera-column" hidden><div class="live-preview-box"><img id="live-preview-img" alt="Khung ngắm trực tiếp" <?= $cameraMode === 'mock' ? '' : 'hidden' ?>><video id="webcam-video" class="mirrored" autoplay muted playsinline hidden></video><canvas id="webcam-lut-canvas" class="mirrored" hidden aria-hidden="true"></canvas><span id="camera-badge" class="camera-badge"><?= $isBrowserCamera ? 'Camera chưa bật' : ($cameraMode === 'mock' ? '● Khung ngắm MÔ PHỎNG' : ($cameraMode === 'digicamcontrol' ? 'Live view R10 chưa bật' : 'Live view thiết bị chưa được hỗ trợ')) ?></span><div id="crop-guide" class="crop-guide" aria-label="Vùng ảnh được giữ sau khi crop"></div><div id="countdown-overlay" class="countdown-overlay" hidden><strong id="countdown-number">…</strong><span id="countdown-label">Đang xử lý</span></div></div><p class="preview-caption"><?= $isBrowserCamera ? 'Live view bật cả lúc đếm ngược. Filter và template chọn sau khi chụp.' : ($cameraMode === 'mock' ? 'Khung ngắm mô phỏng. Chọn filter và template sau khi chụp.' : 'Căn khung trên máy ảnh; vùng nét đứt minh họa tỷ lệ crop.') ?></p>
+    <div id="workspace-stage" class="workspace-stage" hidden>
+        <div id="liveview-panel" class="camera-column" hidden><div class="live-preview-box"><img id="live-preview-img" alt="Khung ngắm trực tiếp" <?= $cameraMode === 'mock' ? '' : 'hidden' ?>><video id="webcam-video" class="mirrored" autoplay muted playsinline hidden></video><canvas id="webcam-lut-canvas" class="mirrored" hidden aria-hidden="true"></canvas><span id="camera-badge" class="camera-badge"><?= $isBrowserCamera ? 'Camera chưa bật' : ($cameraMode === 'mock' ? '● Khung ngắm MÔ PHỎNG' : ($cameraMode === 'digicamcontrol' ? 'Live view R10 chưa bật' : 'Live view thiết bị chưa được hỗ trợ')) ?></span><div id="crop-guide" class="crop-guide" aria-label="Vùng ảnh được giữ sau khi crop"></div><div id="countdown-overlay" class="countdown-overlay" hidden><strong id="countdown-number">…</strong><span id="countdown-label">Đang xử lý</span></div></div><p class="preview-caption capture-tech-caption"><?= $isBrowserCamera ? 'Live view bật cả lúc đếm ngược. Filter và template chọn sau khi chụp.' : ($cameraMode === 'mock' ? 'Khung ngắm mô phỏng. Chọn filter và template sau khi chụp.' : 'Căn khung trên máy ảnh; vùng nét đứt minh họa tỷ lệ crop.') ?></p>
+        <details id="capture-camera-tools" class="capture-camera-tools" <?= ($isBrowserCamera || $cameraMode === 'digicamcontrol') ? '' : 'hidden' ?>><summary>Camera</summary>
         <div id="dcc-controls" class="webcam-controls" <?= $cameraMode === 'digicamcontrol' ? '' : 'hidden' ?>><button id="btn-dcc-enable" type="button">Bật live view R10</button><button id="btn-dcc-stop" type="button">Tắt live view</button><span id="dcc-status" role="status">Mở digiCamControl, kết nối USB và bật Webserver.</span></div>
-        <div id="webcam-controls" class="webcam-controls" <?= $isBrowserCamera ? '' : 'hidden' ?>><button id="btn-webcam-enable" type="button">Bật camera</button><button id="btn-webcam-switch" type="button">Đổi trước / sau</button><button id="btn-webcam-mirror" type="button" class="outline" aria-pressed="true">Lật gương: Bật</button><label><span class="sr-only">Camera</span><select id="webcam-device" aria-label="Chọn camera"><option value="">Camera mặc định</option></select></label><button id="btn-webcam-stop" type="button">Tắt camera</button></div><p id="webcam-status" class="preview-caption" role="status" <?= $isBrowserCamera ? '' : 'hidden' ?>>Bật camera và cho phép trình duyệt truy cập. Điện thoại qua Wi-Fi cần HTTPS được tin cậy.</p></div>
+        <div id="webcam-controls" class="webcam-controls" <?= $isBrowserCamera ? '' : 'hidden' ?>><button id="btn-webcam-enable" type="button">Bật camera</button><button id="btn-webcam-switch" type="button">Đổi trước / sau</button><button id="btn-webcam-mirror" type="button" class="outline" aria-pressed="true">Lật gương: Bật</button><label><span class="sr-only">Camera</span><select id="webcam-device" aria-label="Chọn camera"><option value="">Camera mặc định</option></select></label><button id="btn-webcam-stop" type="button">Tắt camera</button></div><p id="webcam-status" class="preview-caption" role="status" <?= $isBrowserCamera ? '' : 'hidden' ?>>Bật camera và cho phép trình duyệt truy cập. Điện thoại qua Wi-Fi cần HTTPS được tin cậy.</p></details></div>
         <figure id="selection-preview-panel" class="preview-column" hidden>
             <div class="paper-wrap">
                 <canvas id="selection-preview" width="1181" height="1748" aria-label="Ảnh đã chụp với màu và khung đang chọn" hidden></canvas>
@@ -252,28 +282,51 @@ header('Cache-Control: no-store');
             <figcaption class="preview-caption">Xem trước màu và khung trên ảnh vừa chụp</figcaption>
         </figure>
     <div class="workflow-column">
-    <section id="empty-session" class="panel empty-state"><span class="hero-icon">✦</span><h1>Một tấm ảnh, nhiều kỷ niệm</h1><p>Chọn bố cục và chụp ảnh trước, rồi chọn filter và template bạn thích.</p><button id="btn-new-session" type="button" class="primary">+ Tạo phiên chụp mới</button></section>
+    
     <section id="selection-panel" class="wizard-grid" hidden>
 
-        <div class="choices-column"><h1 id="selection-title"></h1><p id="selection-description" class="subtitle"></p><label id="filter-search-wrap" class="filter-search" hidden><span class="sr-only">Tìm filter theo tên</span><input id="filter-search" type="search" placeholder="Tìm filter theo tên…" autocomplete="off"></label><div id="selection-cards" class="selection-cards"></div><div id="beauty-settings" class="beauty-box" hidden><h2><span>✦</span> Làm đẹp da (Beauty Retouch)</h2><div class="beauty-presets-row" role="radiogroup" aria-label="Chế độ làm đẹp da"><button type="button" class="beauty-preset-btn" data-beauty-preset="off">Tắt</button><button type="button" class="beauty-preset-btn" data-beauty-preset="natural">Tự nhiên</button><button type="button" class="beauty-preset-btn" data-beauty-preset="soft">Mềm mại</button><button type="button" class="beauty-preset-btn" data-beauty-preset="korean-glow">Hàn Quốc</button></div><details id="beauty-advanced" class="beauty-advanced"><summary style="cursor:pointer;font-size:0.8rem;color:var(--deep);font-weight:600;margin-top:6px;">Tùy chỉnh nâng cao (Smooth · Brighten · Tone)</summary><div class="beauty-sliders"><label>Làm mịn: <span id="val-smooth">20%</span><input id="range-smooth" type="range" min="0" max="100" step="5" value="20"></label><label>Làm sáng: <span id="val-brighten">5%</span><input id="range-brighten" type="range" min="0" max="100" step="5" value="5"></label><label>Đều màu: <span id="val-tone">10%</span><input id="range-tone" type="range" min="0" max="100" step="5" value="10"></label></div></details><p class="beauty-note">Bảo toàn lỗ chân lông, mắt, môi và chân mày. AI xử lý an toàn offline trên thiết bị.</p></div><p id="configuration-note" class="muted"></p></div>
+        <div class="choices-column"><h1 id="selection-title"></h1><p id="selection-description" class="subtitle"></p><label id="filter-search-wrap" class="filter-search" hidden><span class="sr-only">Tìm filter theo tên</span><input id="filter-search" type="search" placeholder="Tìm filter theo tên…" autocomplete="off"></label><div id="selection-cards" class="selection-cards"></div><div id="beauty-settings" class="beauty-box" hidden><h2><span>✦</span> Làm đẹp da (Beauty Retouch)</h2><div class="beauty-presets-row" role="radiogroup" aria-label="Chế độ làm đẹp da"><button type="button" class="beauty-preset-btn" data-beauty-preset="off">Tắt</button><button type="button" class="beauty-preset-btn" data-beauty-preset="natural">Tự nhiên</button><button type="button" class="beauty-preset-btn" data-beauty-preset="soft">Mềm mại</button><button type="button" class="beauty-preset-btn" data-beauty-preset="korean-glow">Hàn Quốc</button></div><details id="beauty-advanced" class="beauty-advanced"><summary style="cursor:pointer;font-size:0.8rem;color:var(--deep);font-weight:600;margin-top:6px;">Tùy chỉnh nâng cao (Smooth · Brighten · Tone)</summary><div class="beauty-sliders"><label>Làm mịn: <span id="val-smooth">20%</span><input id="range-smooth" type="range" min="0" max="100" step="5" value="20"></label><label>Làm sáng: <span id="val-brighten">5%</span><input id="range-brighten" type="range" min="0" max="100" step="5" value="5"></label><label>Đều màu: <span id="val-tone">10%</span><input id="range-tone" type="range" min="0" max="100" step="5" value="10"></label></div></details><p class="beauty-note">Làm đẹp sẽ được áp dụng khi dựng ảnh. Bản xem trước màu và khung chưa thể hiện hiệu ứng Beauty.</p></div><p id="configuration-note" class="muted"></p></div>
     </section>
     <section id="capture-panel" class="capture-grid" hidden>
-        <div class="capture-slots"><h1 id="capture-title">Sẵn sàng tạo dáng nhé!</h1><p class="subtitle">Mỗi ảnh có đếm ngược riêng. Bạn có thể chụp lại từng khung.</p><div id="slots-container"></div><button id="btn-auto-capture-all" type="button" class="primary">Bắt đầu chụp</button><p id="capture-progress" aria-live="polite"></p></div>
+        <div class="capture-slots"><h1 id="capture-title">Ảnh</h1><p id="capture-progress" aria-live="polite"></p><div id="slots-container" aria-label="Các ảnh trong lượt chụp"></div></div>
     </section>
     <section id="review-panel" class="wizard-grid" hidden>
         <div class="preview-column"><div class="paper-wrap"><img id="collage-preview-img" alt="Bản ảnh ghép sẽ được duyệt" hidden><div id="review-placeholder">Đang dựng ảnh của bạn…</div></div><p class="preview-caption">Ảnh in 100 × 148 mm · sRGB · 300 DPI</p></div>
-        <div class="review-actions"><h1>✦ Xem lại và in ảnh</h1><p id="render-status-text" class="subtitle">Kiểm tra bản xem trước trước khi duyệt.</p><p id="review-error" class="alert error" hidden></p>
+        <div class="review-actions"><div class="review-scroll"><h1 id="review-heading">Xem lại ảnh của bạn</h1><p id="render-status-text" class="subtitle">Kiểm tra bản xem trước trước khi duyệt.</p><p id="review-error" class="alert error" hidden></p>
             <button id="btn-retry-render" type="button" hidden>Dựng lại bản xem trước</button>
             <button id="btn-retry-lkmagic" type="button" hidden>Thử lại với LK Magic</button>
-            <button id="btn-finalize-session" type="button" class="primary" disabled>Duyệt ảnh và tạo QR</button>
             <div id="post-finalize-actions" hidden><div class="output-cards"><div class="panel"><h2>In ảnh</h2><p id="print-quota" role="status"></p><div class="print-copies"><button id="print-minus" type="button" aria-label="Giảm số bản">−</button><label>Số bản<input id="print-copies" type="number" min="1" max="10" step="1" value="1"></label><button id="print-plus" type="button" aria-label="Tăng số bản">+</button></div><button id="btn-open-print-modal" type="button" class="primary">In ảnh</button></div><div class="panel qr-panel"><h2>Tải ảnh ghép qua QR</h2><img id="modal-qr-img" alt="QR tải ảnh ghép cuối" hidden><p id="qr-placeholder">Chưa có QR</p><button id="btn-open-qr-modal" type="button">Hiển thị mã QR</button><a id="modal-qr-open-link" target="_blank" rel="noopener">Mở thử</a><p id="modal-qr-url" class="small-url"></p><p id="modal-qr-expires" class="muted"></p><button id="btn-revoke-qr" type="button" hidden>Thu hồi QR</button></div></div></div>
-            <div class="print-history"><h2>Lịch sử in</h2><div id="session-prints-list"></div></div>
-            <button id="btn-review-retake" type="button">↶ Chụp lại từng ảnh</button><button id="btn-close-session" type="button" class="outline" hidden>✓ Hoàn tất phiên</button>
+            <div id="session-print-history" class="print-history" hidden><h2>Trạng thái in</h2><div id="session-prints-list"></div></div>
+            <div id="review-style-actions" class="button-row"><button id="btn-review-filter" type="button">Đổi màu</button><button id="btn-review-template" type="button">Đổi khung</button></div><button id="btn-review-retake" type="button">↶ Chụp lại từng ảnh</button>
+            </div>
+            <div class="review-footer"><button id="btn-finalize-session" type="button" class="primary" disabled>Duyệt ảnh →</button><button id="btn-close-session" type="button" class="primary" hidden>✓ Hoàn tất lượt chụp</button></div>
         </div>
     </section>
     </div></div>
-    <footer id="wizard-footer" class="wizard-footer" hidden><button id="btn-back" type="button" class="outline">← Quay lại</button><span id="wizard-progress"></span><button id="btn-next" type="button" class="primary">Tiếp tục →</button></footer>
+    <footer id="wizard-footer" class="wizard-footer" hidden><button id="btn-back" type="button" class="outline">← Quay lại</button><span id="wizard-progress"></span><button id="btn-auto-capture-all" type="button" class="primary" hidden>Chụp ảnh</button><button id="btn-next" type="button" class="primary">Tiếp tục →</button></footer>
 </main>
+<main id="complete-view" class="workspace booth-complete" hidden>
+    <section class="panel"><span class="hero-icon" aria-hidden="true">✦</span><h1>Cảm ơn bạn!</h1><p>Hẹn gặp lại trong những khoảnh khắc đáng nhớ tiếp theo.</p><p>Mã QR đã nhận vẫn có hiệu lực theo thời hạn chia sẻ.</p><p class="muted" role="status">Sẵn sàng đón lượt khách tiếp theo…</p><button id="btn-complete-return" type="button" class="primary">Tiếp tục →</button></section>
+</main>
+<div id="modal-retake-select" class="modal-backdrop" hidden>
+    <section class="panel modal" role="dialog" aria-modal="true" aria-labelledby="retake-select-title">
+        <h2 id="retake-select-title">Chọn ảnh cần chụp lại</h2>
+        <p>Chọn một ảnh, sau đó tạo dáng và nhấn nút Chụp ảnh trong Live View.</p>
+        <div id="retake-choices" class="retake-choices"></div>
+        <div class="button-row"><button type="button" data-close="modal-retake-select">Hủy</button></div>
+    </section>
+</div>
+<div id="modal-kiosk-unlock" class="modal-backdrop" hidden>
+    <form id="kiosk-unlock-form" class="panel modal" role="dialog" aria-modal="true" aria-labelledby="kiosk-unlock-title">
+        <h2 id="kiosk-unlock-title">Kết thúc phiên vận hành?</h2>
+        <p id="kiosk-unlock-description">Xác thực người vận hành để thoát kiosk và về bàn vận hành.</p>
+        <label id="kiosk-cancel-wrap" hidden><input id="kiosk-cancel-active" type="checkbox"> Xác nhận hủy lượt chụp hiện tại (ảnh đã lưu vẫn được giữ trong lịch sử).</label>
+        <label>Tài khoản<input id="kiosk-unlock-username" autocomplete="username" required readonly></label>
+        <label>Mật khẩu<input id="kiosk-unlock-password" type="password" autocomplete="current-password" required></label>
+        <p id="kiosk-unlock-error" class="alert error" hidden role="alert"></p>
+        <div class="button-row"><button type="button" data-close="modal-kiosk-unlock">Hủy</button><button id="btn-kiosk-unlock-submit" type="submit" class="primary">Kết thúc phiên</button></div>
+    </form>
+</div>
 <main id="settings-view" class="workspace" hidden>
     <h1>Cài đặt sự kiện</h1>
     <p id="settings-lock" class="alert" hidden>Hãy đóng hoặc hủy phiên hiện tại để sửa cài đặt.</p>
